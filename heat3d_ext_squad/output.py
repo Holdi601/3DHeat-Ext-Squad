@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__
+from . import __version__, mapside
 from .keep import RULE
 from .squad import IDS, Match, class_name, is_soldier
 
@@ -45,7 +45,8 @@ HINTS = {
         "dirX": "dirX",
         "dirY": "dirY",
         "dirZ": "dirZ",
-        "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity"],
+        "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity",
+                  "mapSide", "mapSideFrom"],
     },
 }
 
@@ -55,6 +56,10 @@ STRINGS = ("player", "faction", "event", "pawn", "seat", "detail", "match")
 
 #: The sidecars, by the word `docs/converters.md` gives them.
 SIDECARS = ("entities", "packets")
+
+#: The rows that show where a team spawned: soldiers on foot or seated in a vehicle. A deployable's or vehicle's
+#: own rows (`spawn`, `removed`...) stand where it was placed, and shots and hits where they happened.
+SPAWN_EVENTS = ("position", "vehicle")
 
 #: Steps longer than this between two samples are a respawn or a teleport, not a walk (cm).
 MAX_STEP = 5000.0
@@ -88,7 +93,34 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
         arrays.append(pa.array([r[c] for r in rows], type=pa.string()).dictionary_encode())
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string())))
     schema = pa.schema(fields, metadata={"heat3d": json.dumps(HINTS)})
-    return pa.Table.from_arrays(arrays, schema=schema)
+    return map_side(pa.Table.from_arrays(arrays, schema=schema))
+
+
+def map_side(t: pa.Table) -> pa.Table:
+    """
+    `mapSide` and `mapSideFrom` appended: the side of the map each row's team plays this match, by where the two
+    teams' soldiers first appear (their main bases; `mapside.py`, the same rule in every 3DHeat converter). A team
+    number keeps its side all match, whoever plays in it at the time.
+    """
+    col = {k: t.column(k).to_numpy(zero_copy_only=False) for k in ("match", "player", "team", "x", "y", "z", "time",
+                                                                      "event")}
+    east, south = mapside.world_ground(col["x"], col["y"], col["z"], HINTS["axes"])
+    spawn = np.isin(col["event"].astype(str), SPAWN_EVENTS)
+    side, fro = mapside.map_sides(col["match"], col["player"], col["team"], east, south, col["time"],
+                                  spawn_rows=spawn)
+    t = t.append_column(mapside.SIDE, pa.array(side, type=pa.int8()))
+    return t.append_column(mapside.SIDE_FROM, pa.array(fro, type=pa.string()))
+
+
+def side_check(t: pa.Table) -> dict[str, Any]:
+    """`selfCheck.mapSide`: rows per side, and the team number of side 1 and of side 2."""
+    side = t.column(mapside.SIDE).to_numpy()
+    team = t.column("team").to_numpy()
+    of = {str(s): sorted(set(team[side == s].tolist())) for s in (1, 2)}
+    return {"from": "spawn", "spawnEvents": list(SPAWN_EVENTS),
+            "rows": {"1": int((side == 1).sum()), "2": int((side == 2).sum()), "unknown": int((side == 0).sum())},
+            "oneTeamEachSide": all(len(v) == 1 for v in of.values()),
+            "teamOfSide": {k: v[0] if len(v) == 1 else v for k, v in of.items()}}
 
 
 def summary(match: Match, rows: list[dict[str, Any]] | None = None, sidecars: list[str] | None = None
@@ -367,7 +399,8 @@ def write(match: Match, folder: str | Path) -> tuple[Path, Path]:
     data = folder / f"{match.name}.parquet"
     doc = folder / f"{match.name}.match.json"
     rows = match.rows()
-    pq.write_table(table(match, rows), data, compression="snappy", row_group_size=256_000)
+    tab = table(match, rows)
+    pq.write_table(tab, data, compression="snappy", row_group_size=256_000)
     written: list[str] = []
     if match.keeper is not None:
         import pyarrow.compute as pc
@@ -388,6 +421,8 @@ def write(match: Match, folder: str | Path) -> tuple[Path, Path]:
             pq.write_table(t, path, compression="zstd", compression_level=9, row_group_size=256_000)
             written.append(path.name)
     match.sidecars = written
-    doc.write_text(json.dumps(summary(match, rows, written), indent=1, ensure_ascii=False, default=_json),
+    info = summary(match, rows, written)
+    info["selfCheck"]["mapSide"] = side_check(tab)
+    doc.write_text(json.dumps(info, indent=1, ensure_ascii=False, default=_json),
                    encoding="utf-8")
     return data, doc

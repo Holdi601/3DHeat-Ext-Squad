@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Every row says which side of the map its team plays (`mapSide` 1 / 2, `mapSideFrom`), found from where the two
+  teams' soldiers first appear: the same team assignment in Excel, Python or 3DHeat, the same map end in every match.
+- The match document's `selfCheck.mapSide`: rows per side, and the team number of side 1 and of side 2.
+
 ## 0.4.0
 
 - `plugin.json`: the manifest 3DHeat's Games page reads to know what this tool does, which games it is

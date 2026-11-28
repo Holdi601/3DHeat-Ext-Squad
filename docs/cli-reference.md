@@ -54,6 +54,8 @@ options:
 | `seat` | string |
 | `detail` | string |
 | `match` | string |
+| `mapSide` | int8 |
+| `mapSideFrom` | string |
 
 ### Sidecar: `<demo>.entities.parquet`
 

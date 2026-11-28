@@ -24,6 +24,8 @@ while it moves.
 | `player` | the player's name; `bot <id>` for a bot; for a vehicle or deployable nobody owns, its class; for a shot from a vehicle's weapon, the player seated on that vehicle |
 | `team`, `faction` | Squad's team number (1, 2) and its faction setup, **at that moment**: players can change sides |
 | `squad` | the squad number, -1 when not in one |
+| `mapSide` | the side of the map the row's team plays this match: 1 or 2, by where the two teams' soldiers first appear (their main bases), the same map end in every match of a map; 0 for a row of no team (a bot without one, a vehicle's or deployable's own rows) or a match without two teams. A team number keeps its side all match; the rule: [map side](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md) |
+| `mapSideFrom` | how `mapSide` was found: `spawn`, or `unknown` (`mapSide` 0) |
 | `event` | what the row is (below) |
 | `pawn` | the soldier blueprint (`SQSquidBot` for a bot), the vehicle, or for `fire` the weapon |
 | `seat` | for a turret or passenger seat, the seat's own pawn |
