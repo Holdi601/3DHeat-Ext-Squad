@@ -58,7 +58,8 @@ def test_type_of(path, name, heli, want):
     ("BP_Soldier_ABC_Pilot", "pilot"),
     ("BP_Soldier_ABC_Crewman", "crewman"),
     ("BP_Soldier_ABC_Rifleman7", "rifleman"),
-    ("BP_Soldier_ABC_Raider", ""),
+    ("BP_Soldier_ABC_Raider", "raider"),
+    ("BP_Soldier_ABC_Ambusher", ""),
     ("SQSquidBot", ""),
     ("BP_Truck_X", ""),
 ])
@@ -79,8 +80,10 @@ def test_role_of(name, want):
     ("/Game/Settings/Roles/ABC/ABC_Sapper_01.ABC_Sapper_01", "engineer"),
     ("/Game/Settings/Roles/ABC/ABC_Rifleman_08.ABC_Rifleman_08", "rifleman"),
     ("/Game/Settings/Roles/ABC/ABC_Recruit.ABC_Recruit", "rifleman"),
+    # The insurgents' Raider kit (a submachine gun and grenades) has its own figure in 3DHeat.
+    ("/Game/Settings/Roles/ABC/ABC_Raider_01.ABC_Raider_01", "raider"),
     # A role none of the words names stays empty (the plain soldier).
-    ("/Game/Settings/Roles/ABC/ABC_Raider_01.ABC_Raider_01", ""),
+    ("/Game/Settings/Roles/ABC/ABC_Ambusher_01.ABC_Ambusher_01", ""),
 ])
 def test_role_of_setting(path, want):
     assert role_of_setting(path) == want

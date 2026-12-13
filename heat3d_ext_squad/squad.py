@@ -824,6 +824,7 @@ ROLE_WORDS = (
     ("engineer", {"combatengineer", "engineer", "sapper"}),
     ("pilot", {"pilot"}),
     ("crewman", {"crewman", "crew"}),
+    ("raider", {"raider"}),
     ("rifleman", {"rifleman", "recruit"}),
 )
 
@@ -831,7 +832,7 @@ ROLE_WORDS = (
 def role_of(name: str) -> str:
     """
     A soldier class's role (`BP_Soldier_<FACTION>_<Role...>`): `leader`, `medic`, `mg`, `at`, `gl`, `sniper`,
-    `marksman`, `engineer`, `pilot`, `crewman`, `rifleman`; "" for a bot or a name none of these words is in.
+    `marksman`, `engineer`, `pilot`, `crewman`, `raider`, `rifleman`; "" for a bot or a name none of these words is in.
     """
     if not name.startswith("BP_Soldier_"):
         return ""

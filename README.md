@@ -160,7 +160,7 @@ one-file-a-match container other converters write, are described in
 | `seat` | for a turret or passenger seat, the seat's own pawn |
 | `vehicle` | the class of the vehicle, helicopter, emplacement or deployable the row is about (as `pawn` names it); for `fire` the one the weapon is mounted on; empty for a soldier |
 | `type` | what the row is about: `Soldier` (bots too), `Helicopter`, `Boat`, `Vehicle`, `Mortar`, `Static weapon` (an emplacement), `Deployable` (crates, repair stations, sandbags...), `Item`, `Placeable`; for `fire` what carries the weapon (the soldier or the vehicle); empty when unknown. From the folder its class lives in, a helicopter by its own movement |
-| `role` | a soldier's role, from its class (a bot's from the role it was given): `leader`, `medic`, `mg`, `at`, `gl`, `sniper`, `marksman`, `engineer`, `pilot`, `crewman`, `rifleman`; empty for a role none of these words names |
+| `role` | a soldier's role, from its class (a bot's from the role it was given): `leader`, `medic`, `mg`, `at`, `gl`, `sniper`, `marksman`, `engineer`, `pilot`, `crewman`, `raider`, `rifleman`; empty for a role none of these words names |
 | `detail` | for `fire` the weapon's call that placed the shot, for `hit` the damage type, for `removed` why the channel closed (`Destroyed`, `Dormancy`...) |
 | `entity` | the actor the row is about (its net GUID): the `entity` of the sidecars' rows |
 | `match` | the demo's name |
