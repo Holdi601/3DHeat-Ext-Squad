@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from heat3d_ext_squad import output
-from heat3d_ext_squad.squad import Match, role_of, type_of
+from heat3d_ext_squad.bits import BitReader
+from heat3d_ext_squad.squad import Match, decode, role_of, role_of_setting, type_of
 from heat3d_ext_squad.stream import Actor
 
 
@@ -65,6 +66,42 @@ def test_role_of(name, want):
     assert role_of(name) == want
 
 
+@pytest.mark.parametrize("path,want", [
+    ("/Game/Settings/Roles/ABC/ABC_AR_01.ABC_AR_01", "mg"),
+    ("/Game/Settings/Roles/ABC/ABC_MachineGunner_02.ABC_MachineGunner_02", "mg"),
+    ("/Game/Settings/Roles/ABC/ABC_SL_07.ABC_SL_07", "leader"),
+    ("/Game/Settings/Roles/ABC/ABC_LAT_02.ABC_LAT_02", "at"),
+    ("/Game/Settings/Roles/ABC/ABC_HAT_01.ABC_HAT_01", "at"),
+    ("/Game/Settings/Roles/ABC/ABC_Grenadier_01.ABC_Grenadier_01", "gl"),
+    ("/Game/Settings/Roles/ABC/ABC_Medic_03.ABC_Medic_03", "medic"),
+    ("/Game/Settings/Roles/ABC/ABC_Marksman_02.ABC_Marksman_02", "marksman"),
+    ("/Game/Settings/Roles/ABC/ABC_Sniper_01.ABC_Sniper_01", "sniper"),
+    ("/Game/Settings/Roles/ABC/ABC_Sapper_01.ABC_Sapper_01", "engineer"),
+    ("/Game/Settings/Roles/ABC/ABC_Rifleman_08.ABC_Rifleman_08", "rifleman"),
+    ("/Game/Settings/Roles/ABC/ABC_Recruit.ABC_Recruit", "rifleman"),
+    # A role none of the words names stays empty (the plain soldier).
+    ("/Game/Settings/Roles/ABC/ABC_Raider_01.ABC_Raider_01", ""),
+])
+def test_role_of_setting(path, want):
+    assert role_of_setting(path) == want
+
+
+def _bits(flag: int, data: bytes) -> BitReader:
+    """`flag` as the first bit, then `data`'s bytes."""
+    return BitReader((int.from_bytes(data, "little") << 1) | flag, len(data) * 8 + 1)
+
+
+def test_decode_soft_reference():
+    """A soft reference (one bit, then the asset's path as a string) decodes to the path."""
+    path = "/Game/Settings/Roles/ABC/ABC_SL_01.ABC_SL_01"
+    raw = (len(path) + 1).to_bytes(4, "little") + path.encode() + b"\0"
+    assert decode("BP_SQRoleSettings_10_0123ABCD", _bits(1, raw)) == path
+    assert decode("BP_SQRoleSettings_10_0123ABCD", _bits(0, raw)) == path
+    # Not a content path: left as bits.
+    other = b"\x05\0\0\0abcd\0"
+    assert isinstance(decode("Something", _bits(1, other)), dict)
+
+
 def _actor(guid: int, path: str) -> Actor:
     return Actor(guid=guid, channel=guid, opened=0.0, path=path)
 
@@ -79,15 +116,21 @@ def _match() -> Match:
         6: _actor(6, "/Game/Vehicles/Rotor_X/BP_Rotor_X.BP_Rotor_X_C"),
         7: _actor(7, "/Game/Vehicles/Rotor_X/BP_Rotor_X.BP_Rotor_X_C"),
         9: _actor(9, "/Script/Squad.SQPlayerController"),
+        10: _actor(10, "/Game/Blueprints/AI/SquidBots/SQSquidBot.SQSquidBot_C"),
+        11: _actor(11, "/Game/Blueprints/AI/SquidBots/SQSquidBot.SQSquidBot_C"),
+        12: _actor(12, "/Game/Blueprints/Items/Rifles/BP_Rifle_X.BP_Rifle_X_C"),
     }
     props = {
         # The gun is on the turret; the turret on the tank, and owned by a player's controller once someone sits in it.
         3: {"AttachParent": [(0.0, {"guid": 2})], "Owner": [(0.0, {"guid": 2})]},
         2: {"AttachParent": [(0.0, {"guid": 1})], "Owner": [(0.0, {"guid": 1}), (5.0, {"guid": 9})]},
         5: {"Owner": [(0.0, {"guid": 4})]},
+        # A bot names its role settings asset; bot 11 names none.
+        10: {"BP_SQRoleSettings_10_0123ABCD": [(0.0, "/Game/Settings/Roles/ABC/ABC_AR_01.ABC_AR_01")]},
+        12: {"Owner": [(0.0, {"guid": 10})]},
     }
     # The parse's owner map ends on what each last named: the turret's controller.
-    owner = {3: 9, 2: 9, 5: 4}
+    owner = {3: 9, 2: 9, 5: 4, 12: 10}
     return Match(name="m", replay=None, stats=None, players={}, teams={}, squads={}, actors=actors, tracks={},
                  owner=owner, soldier_player={}, props=props, helis={6})
 
@@ -103,6 +146,10 @@ def _match() -> Match:
     # No actor: by the pawn's name.
     ("position", -1, "SQSquidBot", ("", "Soldier", "")),
     ("fire", -1, "BP_Rifle_X", ("", "", "")),
+    # A bot: its role by the role settings it names (before 0.7.0 every bot's role was empty); its shot the same.
+    ("position", 10, "SQSquidBot", ("", "Soldier", "mg")),
+    ("fire", 12, "BP_Rifle_X", ("", "Soldier", "mg")),
+    ("position", 11, "SQSquidBot", ("", "Soldier", "")),
 ])
 def test_label(event, entity, pawn, want):
     row = {"event": event, "entity": entity, "pawn": pawn}

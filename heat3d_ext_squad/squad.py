@@ -113,6 +113,16 @@ def decode(name: str, b: BitReader) -> Any:
         except ReadError:
             pass
         b.pos = start
+    if n >= 33:
+        # A soft reference to an asset: one bit, then its content path (a bot's `BP_SQRoleSettings_...`).
+        try:
+            b.bit()
+            v = b.fstring()
+            if b.at_end() and v.startswith("/"):
+                return v
+        except ReadError:
+            pass
+        b.pos = start
     if n not in (8, 16, 32, 64):
         try:
             v = b.fname()
@@ -506,7 +516,21 @@ class Match:
             typ = type_of("", kind)
         row["type"] = typ
         row["vehicle"] = kind if typ in NAMED_TYPES else ""
-        row["role"] = role_of(kind) if typ == "Soldier" else ""
+        row["role"] = (role_of(kind) or self.bot_role(guid)) if typ == "Soldier" else ""
+
+    def bot_role(self, guid: int) -> str:
+        """
+        A bot's role (`role_of_setting`): the role settings asset its `BP_SQRoleSettings_...` property names
+        (`/Game/Settings/Roles/ABC/ABC_AR_01.ABC_AR_01`); "" for anything else or a bot that names none.
+        """
+        if guid <= 0 or not is_bot(self.kind(guid)):
+            return ""
+        for key, changes in self.props.get(guid, {}).items():
+            if "RoleSettings" in key:
+                for _, v in reversed(changes):
+                    if isinstance(v, str) and v:
+                        return role_of_setting(v)
+        return ""
 
     def rows(self) -> list[dict[str, Any]]:
         """Every position as a row: whose it was, on foot or in what."""
@@ -792,7 +816,7 @@ def type_of(path: str, name: str, heli: bool = False) -> str:
 ROLE_WORDS = (
     ("leader", {"sl", "squadleader", "leader"}),
     ("medic", {"medic"}),
-    ("mg", {"automaticrifleman", "machinegunner", "mg", "lmg", "hmg"}),
+    ("mg", {"automaticrifleman", "machinegunner", "mg", "lmg", "hmg", "ar"}),
     ("at", {"lat", "hat", "at", "antitank"}),
     ("gl", {"grenadier", "gl"}),
     ("sniper", {"sniper"}),
@@ -800,7 +824,7 @@ ROLE_WORDS = (
     ("engineer", {"combatengineer", "engineer", "sapper"}),
     ("pilot", {"pilot"}),
     ("crewman", {"crewman", "crew"}),
-    ("rifleman", {"rifleman"}),
+    ("rifleman", {"rifleman", "recruit"}),
 )
 
 
@@ -812,6 +836,20 @@ def role_of(name: str) -> str:
     if not name.startswith("BP_Soldier_"):
         return ""
     parts = [re.sub(r"\d+$", "", w.lower()) for w in name[len("BP_Soldier_"):].split("_") if w]
+    words = set(parts[1:]) if len(parts) > 1 else set(parts)
+    for role, keys in ROLE_WORDS:
+        if words & keys:
+            return role
+    return ""
+
+
+def role_of_setting(path: str) -> str:
+    """
+    A role by its role settings asset (`/Game/Settings/Roles/ABC/ABC_AR_01.ABC_AR_01`, what a bot names): the
+    words after the faction, as `role_of` reads a soldier class's; "" when none of them is a role's.
+    """
+    leaf = path.rsplit("/", 1)[-1].split(".", 1)[0]
+    parts = [re.sub(r"\d+$", "", w.lower()) for w in leaf.split("_") if w]
     words = set(parts[1:]) if len(parts) > 1 else set(parts)
     for role, keys in ROLE_WORDS:
         if words & keys:
