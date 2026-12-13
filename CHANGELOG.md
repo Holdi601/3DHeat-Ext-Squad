@@ -1,13 +1,17 @@
 # Changelog
 
+## 0.6.2
+
+- The insurgents' Raider kit reads as `raider` (a player's class and a bot's role settings); 3DHeat draws it
+  as its own figure, and Squad's `pilot` role as a helicopter pilot.
+- Matches converted before 0.6.2 read the Raider kit as a plain soldier: 3DHeat offers to convert them again.
+
 ## 0.6.1
 
 - Bots (the AI a seeding layer fills a server with) get their role too: the role settings each bot names
   (`ABC_AR_01`, `ABC_LAT_02`, `ABC_SL_03`...) give `mg`, `at`, `leader`, `medic`, `gl`, `marksman`... as a player's
   class does. Before, every bot's role was empty. `AR` (automatic rifleman) reads as `mg`, `Recruit` as `rifleman`.
 - A soft reference to an asset (one bit, then its path) decodes to the path in the match document and sidecar.
-- The insurgents' Raider kit reads as `raider` (a player's class and a bot's role settings); 3DHeat draws it
-  as its own figure, and Squad's `pilot` role as a helicopter pilot.
 - Matches converted before 0.6.1 have empty bot roles: 3DHeat offers to convert them again.
 
 ## 0.6.0
