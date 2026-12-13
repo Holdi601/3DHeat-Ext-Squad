@@ -56,6 +56,9 @@ options:
 | `match` | string |
 | `mapSide` | int8 |
 | `mapSideFrom` | string |
+| `vehicle` | string |
+| `type` | string |
+| `role` | string |
 
 ### Sidecar: `<demo>.entities.parquet`
 

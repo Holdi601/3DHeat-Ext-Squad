@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import bisect
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -322,6 +323,9 @@ class Match:
     shots: list[Shot] = field(default_factory=list)
     #: The sidecar files `output.write` wrote.
     sidecars: list[str] = field(default_factory=list)
+    #: Actors whose movement came through the helicopter movement component.
+    helis: set[int] = field(default_factory=set)
+    _heli_classes: set[str] | None = field(default=None, repr=False)
 
     def value_at(self, guid: int, prop: str, t: float) -> Any:
         """A property's value at time `t`: the last change by then, None before the first."""
@@ -424,6 +428,86 @@ class Match:
         a = self.actors.get(guid)
         return class_name(a.path) if a else ""
 
+    def type_of(self, guid: int) -> str:
+        """What an actor is (`type_of` the function), a helicopter by its class having flown as one in this demo."""
+        a = self.actors.get(guid)
+        if a is None:
+            return ""
+        name = class_name(a.path)
+        if self._heli_classes is None:
+            self._heli_classes = {self.kind(g) for g in self.helis} - {""}
+        return type_of(self.path_of(guid), name, name in self._heli_classes)
+
+    def path_of(self, guid: int) -> str:
+        """
+        An actor's class by its full content path (`/Game/Vehicles/X/BP_Y.BP_Y_C`): its class's net field export
+        group, else its archetype's package; else what the actor itself names (`Default__BP_Y_C`).
+        """
+        a = self.actors.get(guid)
+        if a is None:
+            return ""
+        s = self.stream
+        if s is not None and a.path:
+            g = s.group_for(a.path)
+            if g is not None and g.path.startswith("/"):
+                return g.path
+            outer = s.guid_outers.get(a.archetype) if a.archetype else None
+            pkg = s.guid_paths.get(outer, "") if outer else ""
+            if pkg.startswith("/"):
+                return f"{pkg}.{path_leaf(a.path)}"
+        return a.path
+
+    def carrier(self, guid: int) -> int:
+        """
+        What carries a weapon: the first soldier, vehicle or emplacement up what it is attached to and owned by (a
+        soldier's rifle; a turret's gun, on the turret, on its vehicle); the weapon itself when it is one of those,
+        0 when nothing is. Every value its `AttachParent` and `Owner` took counts (a turret's owner turns to the
+        controller of whoever sits in it): attached first.
+        """
+        seen: set[int] = set()
+        todo = [guid]
+        while todo:
+            g = todo.pop(0)
+            if not g or g in seen:
+                continue
+            seen.add(g)
+            if self.type_of(g) in CARRIERS:
+                return g
+            todo += self._parents(g)
+        return 0
+
+    def _parents(self, guid: int) -> list[int]:
+        out: list[int] = []
+        props = self.props.get(guid, {})
+        for prop in ("AttachParent", "Owner"):
+            for _t, v in props.get(prop, []):
+                g = v.get("guid") if isinstance(v, dict) else v
+                if isinstance(g, int) and not isinstance(g, bool) and g in self.actors and g not in out:
+                    out.append(g)
+        o = self.owner.get(guid)
+        if o and o not in out:
+            out.append(o)
+        return out
+
+    def label(self, row: dict[str, Any]) -> None:
+        """
+        A row's `vehicle`, `type` and `role` (see `output.py`): of the actor it is about, for a shot of what
+        carries the weapon; by its `pawn` where the row names no actor.
+        """
+        guid = int(row.get("entity", -1))
+        if row.get("event") == "fire":
+            guid = self.carrier(guid) if guid > 0 else 0
+            kind = self.kind(guid) if guid else ""
+            typ = self.type_of(guid) if guid else ""
+        elif guid > 0 and guid in self.actors:
+            kind, typ = self.kind(guid), self.type_of(guid)
+        else:
+            kind = row.get("pawn", "")
+            typ = type_of("", kind)
+        row["type"] = typ
+        row["vehicle"] = kind if typ in NAMED_TYPES else ""
+        row["role"] = role_of(kind) if typ == "Soldier" else ""
+
     def rows(self) -> list[dict[str, Any]]:
         """Every position as a row: whose it was, on foot or in what."""
         out: list[dict[str, Any]] = []
@@ -466,6 +550,8 @@ class Match:
         out += self.events()
         out += self.casualties()
         out += self.shot_rows()
+        for r in out:
+            self.label(r)
         out.sort(key=lambda r: (r["time"], r["player"]))
         return out
 
@@ -643,6 +729,96 @@ def is_bot(kind: str) -> bool:
     return kind.startswith("SQSquidBot")
 
 
+#: What a row's `type` can be (`type_of`).
+TYPES = ("Soldier", "Helicopter", "Boat", "Mortar", "Static weapon", "Vehicle", "Deployable", "Item", "Placeable")
+
+#: The types whose class is the row's `vehicle`: the thing itself, not a person or a hand-held item.
+NAMED_TYPES = ("Helicopter", "Boat", "Mortar", "Static weapon", "Vehicle", "Deployable", "Placeable")
+
+#: What a weapon can be carried by, for a shot's `vehicle` and `type`.
+CARRIERS = ("Soldier", "Helicopter", "Boat", "Mortar", "Static weapon", "Vehicle")
+
+#: Words of a helicopter class's name, for one this demo never saw fly (its type is by the movement component
+#: first: `Match.type_of`).
+HELI_WORDS = {"loach", "uh60", "uh60m", "mh60", "mh60m", "ch146", "mi8", "mi17", "mi8amtsh", "z8", "z8g", "z9",
+              "merlin", "wildcat", "mrh90", "taipan", "raven", "sa330", "puma", "uh1y", "ch178", "mh6", "ah6"}
+
+
+def _folders(path: str) -> list[str]:
+    """`/Game/Vehicles/X/BP_Y.BP_Y_C` -> ["Game", "Vehicles", "X"]: the package's folders, its own name dropped."""
+    pkg = path.split(".", 1)[0]
+    return [p for p in pkg.split("/") if p][:-1]
+
+
+def type_of(path: str, name: str, heli: bool = False) -> str:
+    """
+    What an actor is, by the folder its class lives in (Squad's content tree) and its name:
+
+    - `Soldier`: `/Game/Blueprints/Soldiers/`, a bot (`/Game/Blueprints/AI/SquidBots/`), or a soldier's name;
+    - `Mortar` / `Static weapon`: an emplacement (`/Game/Vehicles/Emplaced_*`,
+      `/Game/Gameplay/Deployables/Emplacements/`), a mortar by its name;
+    - `Helicopter` (`heli`: it moved through the helicopter movement component, or its name says one), `Boat` (a
+      RHIB or boat by its name), else `Vehicle`: a vehicle's own class, straight in its folder under `/Game/Vehicles/`
+      (its turrets and weapons, one folder deeper, are none);
+    - `Deployable` (the rest of `/Game/Gameplay/Deployables/`), `Item` (`/Game/Blueprints/Items/`), `Placeable`
+      (`/Game/Blueprints/Placeable/`);
+    - "" for anything else.
+    """
+    f = [x.lower() for x in _folders(path)]
+    low = name.lower()
+    words = {re.sub(r"\d+$", "", w) for w in re.split(r"[_\-\s]+", low) if w} | set(re.split(r"[_\s]+", low))
+    if f[:3] == ["game", "blueprints", "soldiers"] or f[:4] == ["game", "blueprints", "ai", "squidbots"] or is_soldier(name):
+        return "Soldier"
+    emplaced = (f[:2] == ["game", "vehicles"] and len(f) >= 3 and f[2].startswith("emplaced")) or \
+        f[:4] == ["game", "gameplay", "deployables", "emplacements"]
+    if emplaced:
+        return "Mortar" if "mortar" in low else "Static weapon"
+    if f[:2] == ["game", "vehicles"] and len(f) == 3:
+        if heli or words & HELI_WORDS:
+            return "Helicopter"
+        if "rhib" in low or "boat" in low:
+            return "Boat"
+        return "Vehicle"
+    if f[:3] == ["game", "gameplay", "deployables"]:
+        return "Deployable"
+    if f[:3] == ["game", "blueprints", "items"]:
+        return "Item"
+    if f[:3] == ["game", "blueprints", "placeable"]:
+        return "Placeable"
+    return ""
+
+
+#: A soldier's role by a word of its class's name (`role_of`), in this order: a squad leader pilot leads.
+ROLE_WORDS = (
+    ("leader", {"sl", "squadleader", "leader"}),
+    ("medic", {"medic"}),
+    ("mg", {"automaticrifleman", "machinegunner", "mg", "lmg", "hmg"}),
+    ("at", {"lat", "hat", "at", "antitank"}),
+    ("gl", {"grenadier", "gl"}),
+    ("sniper", {"sniper"}),
+    ("marksman", {"marksman"}),
+    ("engineer", {"combatengineer", "engineer", "sapper"}),
+    ("pilot", {"pilot"}),
+    ("crewman", {"crewman", "crew"}),
+    ("rifleman", {"rifleman"}),
+)
+
+
+def role_of(name: str) -> str:
+    """
+    A soldier class's role (`BP_Soldier_<FACTION>_<Role...>`): `leader`, `medic`, `mg`, `at`, `gl`, `sniper`,
+    `marksman`, `engineer`, `pilot`, `crewman`, `rifleman`; "" for a bot or a name none of these words is in.
+    """
+    if not name.startswith("BP_Soldier_"):
+        return ""
+    parts = [re.sub(r"\d+$", "", w.lower()) for w in name[len("BP_Soldier_"):].split("_") if w]
+    words = set(parts[1:]) if len(parts) > 1 else set(parts)
+    for role, keys in ROLE_WORDS:
+        if words & keys:
+            return role
+    return ""
+
+
 def _leaf(g: Group) -> str:
     return g.path.rsplit(".", 1)[-1].rsplit("/", 1)[-1]
 
@@ -667,6 +843,7 @@ def parse(buf: bytes, name: str = "replay", keep: bool = True) -> Match:
     props: dict[int, dict[str, list[tuple[float, Any]]]] = {}
     census: dict[str, dict[str, int]] = {}
     shots: list[Shot] = []
+    helis: set[int] = set()
     errors = [0]
 
     def keep_prop(t: float, actor: Actor, g: Group, obj: int, prop: str, b: BitReader) -> Any:
@@ -704,6 +881,8 @@ def parse(buf: bytes, name: str = "replay", keep: bool = True) -> Match:
                 return None
             # A component's movement is not the actor's - but for a helicopter's movement component, which moves it.
             if obj == actor.guid or heli:
+                if heli:
+                    helis.add(actor.guid)
                 v = m.velocity
                 tracks.setdefault(actor.guid, []).append(
                     Sample(t, m.location.x, m.location.y, m.location.z, m.yaw,
@@ -770,4 +949,4 @@ def parse(buf: bytes, name: str = "replay", keep: bool = True) -> Match:
             target = owner[target]
         owner[pawn] = target
     return Match(name, replay, stats, players, teams, squads, s.actors, tracks, owner, soldier_player, errors[0],
-                 props, census, keeper, s, shots)
+                 props, census, keeper, s, shots, helis=helis)

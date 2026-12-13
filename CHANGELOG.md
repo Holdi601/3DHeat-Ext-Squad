@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Every row says what it is about in three new columns 3DHeat's figures read: `vehicle` (the class of the
+  vehicle, helicopter, emplacement or deployable; for a shot the one the weapon is mounted on), `type`
+  (`Soldier`, `Helicopter`, `Boat`, `Vehicle`, `Mortar`, `Static weapon`, `Deployable`, `Item`, `Placeable`;
+  for a shot what carries the weapon) and `role` (a soldier's role: `leader`, `medic`, `mg`, `at`...).
+- The type comes from the folder the actor's class lives in; a helicopter by its own movement component (a
+  parked one by its class having flown in the demo), else by its name.
+- Matches converted before 0.6.0 lack the new columns: 3DHeat converts them again.
+
 ## 0.5.0
 
 - Every row says which side of the map its team plays (`mapSide` 1 / 2, `mapSideFrom`), found from where the two
