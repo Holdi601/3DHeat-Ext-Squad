@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+  `Narva/Narva_RAAS_Layer-v1_2026-11-20-match.parquet`. Sorted by name, the matches that belong together
+  stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+  `unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
+
 ## 0.6.2
 
 - The insurgents' Raider kit reads as `raider` (a player's class and a bot's role settings); 3DHeat draws it

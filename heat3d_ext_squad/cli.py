@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import __version__
 from .bits import ReadError
+from .match_name import settle, stem_of
 from .output import write
 from .squad import load
 
@@ -66,7 +67,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             m = load(f)
             folder = Path(args.out) if args.flat else Path(args.out) / map_folder(m.level)
-            data, doc = write(m, folder)
+            data, _doc = write(m, folder)
+            files = settle(data, args.out, "squad", by_map=not args.flat)
+            data = files[0]
+            doc = data.with_name(stem_of(data.name) + ".match.json")
         except (OSError, ReadError) as e:
             failed += 1
             if args.json:
@@ -77,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         summary = json.loads(doc.read_text(encoding="utf-8"))
         if args.json:
             print(json.dumps({"demo": str(f), "ok": True, "parquet": str(data), "match": str(doc),
-                              "sidecars": [str(data.parent / x) for x in m.sidecars],
+                              "sidecars": [str(f) for f in files if f not in (data, doc)],
                               "lost": summary["selfCheck"]["completeness"].get("lost"),
                               "rows": summary["rows"], "players": len(summary["players"]),
                               "layer": summary["layer"], "recorded_unix": summary["recorded_unix"]}), flush=True)

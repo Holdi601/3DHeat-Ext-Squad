@@ -67,7 +67,7 @@ small match). Copy them to your PC. No Git is needed.
    ```
 
 3. You should see one line per demo:
-   `match.replay: <layer>, <n> players, <n> rows -> out\<map>\match.parquet`.
+   `match.replay: <layer>, <n> players, <n> rows -> out\<map>\<match>.parquet`.
    Each demo becomes four files in `out\<map>\` (`--flat` puts them straight
    into `out`): `<demo>.parquet` (the table to open), `<demo>.match.json`
    (teams, squads, players) and two sidecars (`.entities.parquet`,
@@ -97,7 +97,7 @@ heat3d-squad-demo match.replay -o out   # or a folder of .replay files
 ```
 
 You should see one line per demo:
-`match.replay: <layer>, <n> players, <n> rows -> out\<map>\match.parquet`.
+`match.replay: <layer>, <n> players, <n> rows -> out\<map>\<match>.parquet`.
 
 ![A run on a synthetic demo](docs/assets/img/run.svg)
 
@@ -208,6 +208,13 @@ the IDs as the demo does (not decoded). Treat all of them like the demo itself.
 | Ext-ACRally | Assetto Corsa Rally stages as courses | [3DHeat-Ext-ACRally](https://github.com/Holdi601/3DHeat-Ext-ACRally) | [docs](https://holdi601.github.io/3DHeat-Ext-ACRally/) |
 | Ext-Reforger | Arma Reforger worlds (Enfusion) as 3D levels | [3DHeat-Ext-Reforger](https://github.com/Holdi601/3DHeat-Ext-Reforger) | [docs](https://holdi601.github.io/3DHeat-Ext-Reforger/) |
 | Ext-R6 | Rainbow Six Siege match replays | [3DHeat-Ext-R6](https://github.com/Holdi601/3DHeat-Ext-R6) | [docs](https://holdi601.github.io/3DHeat-Ext-R6/) |
+
+## What the files are called
+
+Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+`Narva/Narva_RAAS_Layer-v1_2026-11-20-match.parquet`. Sorted by name, the matches that belong together
+stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+`unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
 
 ## Licence and sources
 

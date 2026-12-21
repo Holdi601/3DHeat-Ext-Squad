@@ -48,7 +48,7 @@ heat3d-squad-demo D:\SquadDemos -o out      # every demo in a folder (use your o
 ```
 
 You should see one line per demo:
-`match.replay: <layer>, <n> players, <n> rows -> out\<map>\match.parquet`. Each
+`match.replay: <layer>, <n> players, <n> rows -> out\<map>\<match>.parquet`. Each
 demo becomes four files in `out\<map>\` (`--flat` puts them straight into
 `out`): `<demo>.parquet` (the table to open), `<demo>.match.json` and two
 sidecars ([Converting demos](converting.md)).

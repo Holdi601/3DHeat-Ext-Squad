@@ -27,8 +27,9 @@ def test_writes_map_folder_and_reports_json(tmp_path, capsys):
     assert main([str(demo.parent), "-o", str(tmp_path / "out"), "--json"]) == 0
     line = json.loads(capsys.readouterr().out.strip())
     assert line["ok"] and line["rows"] == 5 and line["players"] == 1
-    assert (tmp_path / "out" / "Test_Map" / "one.parquet").is_file()
-    assert (tmp_path / "out" / "Test_Map" / "one.match.json").is_file()
+    table = Path(line["parquet"])
+    assert table.is_file() and Path(line["match"]).is_file() and table.name.endswith("one.parquet")
+    assert table.parent.parent == tmp_path / "out" and table.name.startswith(table.parent.name + "_")
 
 
 def test_a_bad_file_is_reported_and_fails(tmp_path, capsys):
@@ -44,4 +45,4 @@ def test_runs_as_a_module(tmp_path):
     out = subprocess.run([sys.executable, "-m", "heat3d_ext_squad", str(demo), "-o", str(tmp_path), "--flat"],
                          cwd=PACKAGE, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
-    assert (tmp_path / "m.parquet").is_file()
+    assert [p.name.endswith("_m.parquet") for p in tmp_path.glob("*.parquet") if p.name.count(".") == 1] == [True]
