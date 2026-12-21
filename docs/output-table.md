@@ -20,6 +20,9 @@ while it moves.
 | `dirX`, `dirY`, `dirZ` | where a soldier looks: the body's yaw and the view's pitch, as a unit vector (a vehicle's: level) |
 | `yaw`, `pitch` | the same in degrees; `pitch` up from the horizon, soldiers only |
 | `health` | the soldier's, bot's or vehicle's health at that moment, where the server sent it (a soldier's falls below 0 while wounded) |
+| `stance` | how a soldier on foot holds themselves: `stand`, `crouch`, `prone`, or `down` (wounded, lying where they fell); empty in a vehicle and on events |
+| `airborne` | 1 while a soldier jumps or falls, else 0 |
+| `aiming` | 1 while a player aims through the sights, else 0; empty for bots, whose demo does not say it |
 | `speed` | the replicated speed, cm/s |
 | `player` | the player's name; `bot <id>` for a bot; for a vehicle or deployable nobody owns, its class; for a shot from a vehicle's weapon, the player seated on that vehicle |
 | `team`, `faction` | Squad's team number (1, 2) and its faction setup, **at that moment**: players can change sides |

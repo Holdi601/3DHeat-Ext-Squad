@@ -46,16 +46,16 @@ HINTS = {
         "dirY": "dirY",
         "dirZ": "dirZ",
         "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity",
-                  "mapSide", "mapSideFrom", "vehicle", "type", "role"],
+                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming"],
     },
 }
 
-FLOAT32 = ("x", "y", "z", "dirX", "dirY", "dirZ", "yaw", "pitch", "speed", "health")
+FLOAT32 = ("x", "y", "z", "dirX", "dirY", "dirZ", "yaw", "pitch", "speed", "health", "airborne", "aiming")
 INT16 = ("team", "squad")
 #: `vehicle`, `type` and `role` say what a row is in words 3DHeat's figures read (`Match.label`): the vehicle's,
 #: emplacement's or deployable's class (for a shot, what the weapon is mounted on); Soldier, Helicopter, Boat,
 #: Mortar, Static weapon, Vehicle, Deployable, Item or Placeable; a soldier's role.
-STRINGS = ("player", "faction", "event", "pawn", "seat", "detail", "match", "vehicle", "type", "role")
+STRINGS = ("player", "faction", "event", "pawn", "seat", "detail", "match", "vehicle", "type", "role", "stance")
 
 #: The sidecars, by the word `docs/converters.md` gives them.
 SIDECARS = ("entities", "packets")
@@ -77,7 +77,8 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
         up = math.radians(pitch) if math.isfinite(pitch) else 0.0
         r["dirX"], r["dirY"], r["dirZ"] = math.cos(yaw) * math.cos(up), math.sin(yaw) * math.cos(up), math.sin(up)
         r.setdefault("pitch", float("nan"))
-        r.setdefault("health", float("nan"))
+        for c in ("health", "airborne", "aiming"):
+            r.setdefault(c, float("nan"))
         r["match"] = match.name
     arrays = [pa.array(np.array([r["time"] for r in rows], dtype=np.float64))]
     fields = [pa.field("time", pa.float64())]
@@ -92,7 +93,7 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
     fields.append(pa.field("entity", pa.int64()))
     for r in rows:
         r.setdefault("detail", "")
-        for c in ("vehicle", "type", "role"):
+        for c in ("vehicle", "type", "role", "stance"):
             r.setdefault(c, "")
     for c in STRINGS:
         arrays.append(pa.array([r[c] for r in rows], type=pa.string()).dictionary_encode())

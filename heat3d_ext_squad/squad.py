@@ -298,6 +298,12 @@ class SquadUnit:
     team: int | None = None
 
 
+#: The engine's movement mode of a character falling or jumping (`MOVE_Falling`).
+FALLING = 3
+#: A bot's `Stance`.
+STANCES = {0: "stand", 1: "crouch", 2: "prone"}
+
+
 @dataclass
 class Sample:
     t: float
@@ -556,7 +562,8 @@ class Match:
                 for s in track[bisect.bisect_left(times, start) : bisect.bisect_left(times, end)]:
                     out.append(_row(s, who, team, squad, "position" if on_foot else "vehicle",
                                     self.kind(target), self.kind(pawn), pitch=self._pitch(target, s.t),
-                                    health=self.value_at(target, "Health", s.t), entity=target))
+                                    health=self.value_at(target, "Health", s.t), entity=target,
+                                    **(self.posture(target, s.t) if on_foot else {})))
         # Soldiers nobody was found to control (bots without a player state,
         # a recording that missed the link): kept, under their own name.
         for guid, track in self.tracks.items():
@@ -570,7 +577,8 @@ class Match:
             squad = self.squad_of(p, t0) if p else None
             for s in track:
                 out.append(_row(s, who, team, squad, "position", self.kind(guid), self.kind(guid),
-                                pitch=self._pitch(guid, s.t), health=self.value_at(guid, "Health", s.t), entity=guid))
+                                pitch=self._pitch(guid, s.t), health=self.value_at(guid, "Health", s.t), entity=guid,
+                                **self.posture(guid, s.t)))
         out += self.events()
         out += self.casualties()
         out += self.shot_rows()
@@ -641,6 +649,28 @@ class Match:
         if not isinstance(v, int):
             return None
         return v * 180.0 / 255.0 - 90.0
+
+    def posture(self, guid: int, t: float) -> dict[str, Any]:
+        """
+        How a soldier holds themselves at `t`, in the columns every 3DHeat converter writes it in: `stance` (`stand`,
+        `crouch`, `prone`, and `down` for a wounded one, who lies where they fell), `airborne` (1 falling or
+        jumping) and `aiming` (1 through the sights).
+
+        A player's soldier sends the engine's own `bIsCrouched` and Squad's `bIsProne`, each only when it changes from
+        its default (off); a bot sends `Stance` (0 stand, 1 crouch, 2 prone: checked on demos by the speeds each is
+        moved at). `ReplicatedMovementMode` 3 is the engine's falling. Whether a bot aims is not sent.
+        """
+        mode = self.value_at(guid, "ReplicatedMovementMode", t)
+        out: dict[str, Any] = {"airborne": float("nan") if not isinstance(mode, int) else float(mode == FALLING)}
+        if self.value_at(guid, "bWounded", t) is True:
+            return {**out, "stance": "down", "aiming": 0.0}
+        if is_bot(self.kind(guid)):
+            v = _small(self.value_at(guid, "Stance", t))
+            return {**out, "stance": STANCES.get(v, "") if v is not None else "stand"}
+        prone = self.value_at(guid, "bIsProne", t) is True
+        crouched = self.value_at(guid, "bIsCrouched", t) is True
+        aims = self.value_at(guid, "CharMoveComp.bAimDownSights", t) is True
+        return {**out, "stance": "prone" if prone else "crouch" if crouched else "stand", "aiming": float(aims)}
 
     def casualties(self) -> list[dict[str, Any]]:
         """
@@ -723,10 +753,19 @@ def _at(changes: list[tuple[float, int]], t: float) -> int:
     return value
 
 
+def _small(v: Any) -> int | None:
+    """A number of a few bits, which `decode` leaves as its bits."""
+    if isinstance(v, dict) and isinstance(v.get("bits"), int) and v["bits"] <= 8 and v.get("hex"):
+        return int(v["hex"], 16)
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
 def _row(s: Sample, who: str, team: Team | None, squad: SquadUnit | None, event: str, what: str, seat: str,
-         pitch: float | None = None, health: Any = None, entity: int | None = None, detail: str = ""):
+         pitch: float | None = None, health: Any = None, entity: int | None = None, detail: str = "",
+         stance: str = "", airborne: float = float("nan"), aiming: float = float("nan")):
     return {
         "entity": -1 if entity is None else entity, "detail": detail,
+        "stance": stance, "airborne": airborne, "aiming": aiming,
         "time": s.t, "x": s.x, "y": s.y, "z": s.z, "yaw": s.yaw, "speed": s.speed,
         "player": who, "team": team.number if team and team.number is not None else -1,
         "faction": team.faction if team else "", "squad": squad.number if squad and squad.number is not None else -1,

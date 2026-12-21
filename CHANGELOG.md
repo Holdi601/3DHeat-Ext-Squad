@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- How a soldier stands is read: `stance` (`stand`, `crouch`, `prone`, `down` while wounded), `airborne` (jumping or
+  falling) and `aiming` (players only) on every row of a soldier on foot, players and bots. 3DHeat's figures crouch,
+  lie down and jump by them.
+- The columns are the same in every 3DHeat converter: https://github.com/Holdi601/3DHeat/blob/main/docs/stances.md
+
 ## 0.7.0
 
 - Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example

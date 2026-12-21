@@ -6,6 +6,7 @@ made-up actors.
 
 from __future__ import annotations
 
+import math
 import struct
 
 import pytest
@@ -76,3 +77,28 @@ def test_a_vehicle_damaged_then_destroyed():
     events = [(r["time"], r["event"], r["player"]) for r in m.events()]
     assert events == [(0.0, "spawn", kind), (2.0, "damaged", kind), (3.0, "destroyed", kind)]
     assert [r["health"] for r in m.events()][1:] == [1448.0, -104.0]
+
+
+def test_a_players_stance():
+    m = _match({10: {
+        "bIsCrouched": [(3.0, True), (6.0, False)],
+        "bIsProne": [(6.0, True), (9.0, False)],
+        "bWounded": [(12.0, True), (14.0, False)],
+        "CharMoveComp.bAimDownSights": [(4.0, True), (5.0, False)],
+        "ReplicatedMovementMode": [(0.0, 1), (10.0, 3), (11.0, 1), (16.0, 17)],
+    }})
+    pos = [r for r in m.rows() if r["event"] == "position"]
+    assert [pos[t]["stance"] for t in (0, 3, 6, 9, 12, 14)] == ["stand", "crouch", "prone", "stand", "down", "stand"]
+    assert [pos[t]["aiming"] for t in (3, 4, 5)] == [0.0, 1.0, 0.0]
+    # Climbing over something (a mode of Squad's own) is no jump.
+    assert [pos[t]["airborne"] for t in (9, 10, 11, 17)] == [0.0, 1.0, 0.0, 0.0]
+
+
+def test_a_bots_stance():
+    two = lambda v: {"bits": 2, "hex": f"{v:02x}"}  # noqa: E731
+    m = _match({10: {"Stance": [(2.0, two(1)), (4.0, two(2)), (6.0, two(0)), (8.0, two(3))]}}, kind="SQSquidBot", name="")
+    pos = [r for r in m.rows() if r["event"] == "position"]
+    assert [pos[t]["stance"] for t in (0, 2, 4, 6)] == ["stand", "crouch", "prone", "stand"]
+    # A value never seen says nothing; a bot's demo says nothing of aiming.
+    assert pos[8]["stance"] == ""
+    assert math.isnan(pos[2]["aiming"]) and math.isnan(pos[2]["airborne"])
