@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, heat3d_check
 from .bits import ReadError
 from .match_name import settle, stem_of
 from .output import write
@@ -79,12 +79,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{f.name}: not read - {e}", file=sys.stderr)
             continue
         summary = json.loads(doc.read_text(encoding="utf-8"))
+        # With --json stdout carries only the JSON lines: the verdict is in them, its own line goes to stderr.
+        verdict = heat3d_check.report(data, sys.stderr if args.json else None)
         if args.json:
             print(json.dumps({"demo": str(f), "ok": True, "parquet": str(data), "match": str(doc),
                               "sidecars": [str(f) for f in files if f not in (data, doc)],
                               "lost": summary["selfCheck"]["completeness"].get("lost"),
                               "rows": summary["rows"], "players": len(summary["players"]),
-                              "layer": summary["layer"], "recorded_unix": summary["recorded_unix"]}), flush=True)
+                              "layer": summary["layer"], "recorded_unix": summary["recorded_unix"], "check": verdict}), flush=True)
         else:
             print(f"{f.name}: {summary['layer']}, {len(summary['players'])} players, {summary['rows']} rows -> {data}")
     return 1 if failed else 0

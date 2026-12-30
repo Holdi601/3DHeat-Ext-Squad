@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, mapside
+from . import __version__, heat3d_check, mapside
 from .keep import RULE
 from .squad import IDS, Match, class_name, is_soldier
 
@@ -406,7 +406,6 @@ def write(match: Match, folder: str | Path) -> tuple[Path, Path]:
     doc = folder / f"{match.name}.match.json"
     rows = match.rows()
     tab = table(match, rows)
-    pq.write_table(tab, data, compression="snappy", row_group_size=256_000)
     written: list[str] = []
     if match.keeper is not None:
         import pyarrow.compute as pc
@@ -429,6 +428,7 @@ def write(match: Match, folder: str | Path) -> tuple[Path, Path]:
     match.sidecars = written
     info = summary(match, rows, written)
     info["selfCheck"]["mapSide"] = side_check(tab)
+    pq.write_table(heat3d_check.stamp(tab, info, "squad"), data, compression="snappy", row_group_size=256_000)
     doc.write_text(json.dumps(info, indent=1, ensure_ascii=False, default=_json),
                    encoding="utf-8")
     return data, doc

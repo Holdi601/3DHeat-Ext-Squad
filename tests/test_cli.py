@@ -27,6 +27,7 @@ def test_writes_map_folder_and_reports_json(tmp_path, capsys):
     assert main([str(demo.parent), "-o", str(tmp_path / "out"), "--json"]) == 0
     line = json.loads(capsys.readouterr().out.strip())
     assert line["ok"] and line["rows"] == 5 and line["players"] == 1
+    assert line["check"]["v"] == 1 and line["check"]["verdict"] in ("good", "incomplete")
     table = Path(line["parquet"])
     assert table.is_file() and Path(line["match"]).is_file() and table.name.endswith("one.parquet")
     assert table.parent.parent == tmp_path / "out" and table.name.startswith(table.parent.name + "_")
