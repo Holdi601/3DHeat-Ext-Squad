@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0
+
+- **See what helped or hindered a shot.** Crouched, prone, bipod down, through the sights, bleeding, and how much stamina a
+  bot had left: from when to when, for every soldier. A demo does not hold suppression, a player's stamina or recoil. Convert
+  older matches again to get it.
+
 ## 0.9.0
 
 - **See where the shots went.** Where a shot ended, whom it hit and whom it narrowly missed. A bot's near miss is

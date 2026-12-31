@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import aim
+from . import aim, influence
 from .bits import BitReader, ReadError
 from .container import ReplayFile, read
 from .movement import helicopter_movement, rep_movement
@@ -355,6 +355,8 @@ def cause_of(damage_type: str) -> str:
 FALLING = 3
 #: A bot's `Stance`.
 STANCES = {0: "stand", 1: "crouch", 2: "prone"}
+#: What `Match.posture` reads a stance from.
+STANCE_PROPS = ("Stance", "bIsCrouched", "bIsProne", "bWounded")
 
 
 @dataclass
@@ -394,6 +396,8 @@ class Match:
     landings: list[tuple[float, int, dict]] = field(default_factory=list)
     #: What `aim_rows` counted (`selfCheck.aim`).
     aim_check: dict[str, Any] = field(default_factory=dict)
+    #: What `influence_rows` counted, and what the demo does not hold (`selfCheck.influences`).
+    influence_check: dict[str, Any] = field(default_factory=dict)
     #: The sidecar files `output.write` wrote.
     sidecars: list[str] = field(default_factory=list)
     #: Actors whose movement came through the helicopter movement component.
@@ -668,6 +672,7 @@ class Match:
         shots = self.shot_rows()
         out += shots
         out += self.aim_rows(shots, walkers, dead)
+        out += self.influence_rows(walkers, dead)
         for r in out:
             self.label(r)
         out.sort(key=lambda r: (r["time"], r["player"]))
@@ -806,6 +811,35 @@ class Match:
             if f.end is None:
                 row["missLevel"] = 0  # what stood in its way is not known
             out.append(row)
+        return out
+
+    def influence_rows(self, walkers: list[dict[str, Any]], dead: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        What helped or hindered a soldier while they shot (`influence.py`), a row a span, on their own row where it began.
+        What a file does not hold is named in `selfCheck.influences`.
+        """
+        gone = {r["entity"]: r["time"] for r in reversed(sorted((r for r in dead if r["event"] == "death"), key=lambda r: r["time"]))}
+        carried: dict[int, list[int]] = {}
+        for weapon, props in self.props.items():
+            if influence.WEAPON_BIPOD in props and (who := self.carrier(weapon)):
+                carried.setdefault(who, []).append(weapon)
+        stays: dict[int, list[dict[str, Any]]] = {}
+        for r in walkers:
+            stays.setdefault(r["entity"], []).append(r)
+        out: list[dict[str, Any]] = []
+        for guid, rs in stays.items():
+            rs.sort(key=lambda r: r["time"])
+            times = [r["time"] for r in rs]
+            closed = self.actors[guid].closed if guid in self.actors else None
+            until = min(x for x in (closed, gone.get(guid), math.inf) if x is not None)
+            props = self.props.get(guid, {})
+            turns = sorted({times[0]} | {t for p in STANCE_PROPS for t, _ in props.get(p, ()) if t > times[0]})
+            for columns in influence.of_soldier(is_bot(self.kind(guid)), props,
+                                                [self.props[w][influence.WEAPON_BIPOD] for w in carried.get(guid, [])],
+                                                [(t, self.posture(guid, t)["stance"]) for t in turns], until):
+                at = rs[max(0, bisect.bisect_right(times, columns["inflFrom"]) - 1)]
+                out.append({**at, "event": influence.EVENT, "detail": columns["inflName"], "time": columns["inflFrom"], **columns})
+        self.influence_check = influence.check(out, any(not is_bot(self.kind(g)) for g in stays))
         return out
 
     def _occupant(self, guid: int, t: float) -> Player | None:

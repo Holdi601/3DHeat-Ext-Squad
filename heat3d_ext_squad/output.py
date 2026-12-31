@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, aim, heat3d_check, mapside
+from . import __version__, aim, heat3d_check, influence, mapside
 from .keep import RULE
 from .squad import IDS, Match, class_name, is_soldier
 
@@ -46,7 +46,7 @@ HINTS = {
         "dirY": "dirY",
         "dirZ": "dirZ",
         "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity",
-                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS],
+                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS, *influence.COLUMNS],
     },
 }
 
@@ -98,8 +98,8 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
     for c in STRINGS:
         arrays.append(pa.array([r[c] for r in rows], type=pa.string()).dictionary_encode())
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string())))
-    # Where the shots went (`aim.py`): empty on every row it says nothing about.
-    for c, k in aim.COLUMNS.items():
+    # Where the shots went (`aim.py`) and what helped or hindered (`influence.py`): empty on every row it says nothing about.
+    for c, k in {**aim.COLUMNS, **influence.COLUMNS}.items():
         of = {"s": pa.string(), "i": pa.int32(), "f": pa.float32()}[k]
         a = pa.array([r.get(c) for r in rows], type=of)
         arrays.append(a.dictionary_encode() if k == "s" else a)
@@ -242,6 +242,7 @@ def summary(match: Match, rows: list[dict[str, Any]] | None = None, sidecars: li
         },
         "selfCheck": {
             "aim": match.aim_check,
+            "influences": match.influence_check,
             "completeness": match.keeper.completeness(sidecars or []) if match.keeper else
             {"rule": RULE, "note": "parsed without keeping: no sidecars, nothing counted"},
         },
