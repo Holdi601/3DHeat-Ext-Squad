@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, heat3d_check, mapside
+from . import __version__, aim, heat3d_check, mapside
 from .keep import RULE
 from .squad import IDS, Match, class_name, is_soldier
 
@@ -46,7 +46,7 @@ HINTS = {
         "dirY": "dirY",
         "dirZ": "dirZ",
         "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity",
-                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming"],
+                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS],
     },
 }
 
@@ -98,6 +98,12 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
     for c in STRINGS:
         arrays.append(pa.array([r[c] for r in rows], type=pa.string()).dictionary_encode())
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string())))
+    # Where the shots went (`aim.py`): empty on every row it says nothing about.
+    for c, k in aim.COLUMNS.items():
+        of = {"s": pa.string(), "i": pa.int32(), "f": pa.float32()}[k]
+        a = pa.array([r.get(c) for r in rows], type=of)
+        arrays.append(a.dictionary_encode() if k == "s" else a)
+        fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string()) if k == "s" else of))
     schema = pa.schema(fields, metadata={"heat3d": json.dumps(HINTS)})
     return map_side(pa.Table.from_arrays(arrays, schema=schema))
 
@@ -196,9 +202,8 @@ def summary(match: Match, rows: list[dict[str, Any]] | None = None, sidecars: li
         "events": _count(r["event"] for r in rows),
         "units": "Unreal units (centimetres); Z up",
         "not_read": [
-            "who killed whom, and the hits on soldiers: in the hit results of the weapons' and player states' remote "
-            "calls (MulticastOnImpact, HitResultsZeroBased), whose structure is not read; kept whole in the entities "
-            "sidecar",
+            "who killed whom (whom a player's shot struck is read; a bot's shots carry no end, and a death names nobody)",
+            "where a bot's shot ended, and where a rocket or shell struck anything but the ground",
             "where a player looks sideways beyond the body's yaw (the pitch is read)",
             "objects whose class the export tables do not settle (blocks under `block:<name>` in the entities sidecar)",
             "custom-delta fields (inventories, PlayerStateData) and parameters the heuristics leave as bits",
@@ -235,6 +240,7 @@ def summary(match: Match, rows: list[dict[str, Any]] | None = None, sidecars: li
             if match.actors else 0,
         },
         "selfCheck": {
+            "aim": match.aim_check,
             "completeness": match.keeper.completeness(sidecars or []) if match.keeper else
             {"rule": RULE, "note": "parsed without keeping: no sidecars, nothing counted"},
         },

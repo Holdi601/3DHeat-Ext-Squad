@@ -20,7 +20,7 @@ match document in its Match tab.
 - **a line for each player**: samples on foot and in vehicles, distance walked, soldier classes played, vehicles used, team changes, seats taken, and everything the player state replicated (ping, level, role, current seat...); and a line for each bot;
 - **the events** counted, the **property census** (how often each class's properties were sent) and the **remote call census**, the shots and hits, what was **not** read, and the reader's diagnostics;
 - **the file and the header**: every field of the info block and the demo header, the chunk table, the net field export tables (`net_field_exports`), the channels' close reasons, and the classes found for objects the exports do not name (`stream.class_resolution`);
-- **the self-check** (`selfCheck.completeness`, see [Completeness](#completeness); `selfCheck.mapSide`: the table's rows per map side and unknown, and the team number of side 1 and of side 2).
+- **the self-check** (`selfCheck.completeness`, see [Completeness](#completeness); `selfCheck.mapSide`: the table's rows per map side and unknown, and the team number of side 1 and of side 2; `selfCheck.aim`: the shots, how many have a recorded end, and the near misses, see [Shots, hits and near misses](aim.md#what-is-counted)).
 
 Online ids (Steam, EOS) are left out on purpose.
 
@@ -41,7 +41,7 @@ On the real demos read, `lost` is 0: their items run from hundreds of thousands 
 - the info block, the demo header (every field; two trailing bytes not known are kept as hex), the chunk table;
 - every frame, packet and bunch (split whole into what they carry), every actor opened (with its spawn location, rotation, scale and velocity) and closed (with why: `Destroyed`, `Dormancy`...);
 - every replicated property, as far as its bits say ([Decoding properties](how-it-works.md#decoding-properties)), positions from `FRepMovement` and from the helicopters' movement component, the casualties, vehicles' health, seats;
-- every remote call by name, with its parameters where the demo exports the function's group: shots (`fire`) and vehicle hits (`hit`) into the table;
+- every remote call by name, with its parameters where the demo exports the function's group: shots (`fire`), where they ended (`impact`) and hits (`hit`) into the table;
 - the net field export tables and the net GUIDs (their count; the paths are in the entities sidecar).
 
 **Kept raw** (whole, with what is read of it beside it):

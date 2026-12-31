@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import aim
 from .bits import BitReader, ReadError
 from .container import ReplayFile, read
 from .movement import helicopter_movement, rep_movement
@@ -181,6 +182,12 @@ def decode_param(name: str, b: BitReader, stream: Stream | None = None) -> Any:
     """
     n = b.left()
     start = b.pos
+    if name.endswith("ProjectileId") and n == 64:
+        return b.u64()  # a number that may read as a string by chance
+    if name in SHOT_PARAMS and stream is not None:
+        value = _shot_param(name, BitReader(b.value, b.end, b.pos), stream)
+        if value is not None:
+            return value
     vectorish = any(w in name for w in VECTOR_WORDS)
     try:
         if vectorish and n == 192:
@@ -201,6 +208,26 @@ def decode_param(name: str, b: BitReader, stream: Stream | None = None) -> Any:
     if n % 8 == 0 and 8 <= n <= 40 and name.endswith(OBJECT_WORDS):
         return object_ref(b, stream)
     return decode(name, b)
+
+
+#: Parameters of the shots' calls that `aim.py` reads.
+SHOT_PARAMS = ("HitResultsZeroBased", "Bytes", "Hit")
+
+
+def _shot_param(name: str, b: BitReader, stream: Stream) -> Any:
+    """What a shot met, a bot's shot, or a numbered shot's landing, as `aim.py` reads them; None where it does not."""
+    if name == "Bytes":
+        raw = aim.byte_array(b)
+        return {"bytes": raw.hex()} if raw else None
+
+    def called(g: int) -> str:
+        a = stream.actors.get(g)
+        return class_name(a.path) if a is not None else path_leaf(stream.guid_paths.get(g, ""))
+
+    if name == "Hit":
+        return aim.impact(b, called)
+    found = aim.hit_results(b, called, lambda g: g in stream.actors and is_soldier(class_name(stream.actors[g].path)))
+    return {"hits": found} if found else None
 
 
 def object_ref(b: BitReader, stream: Stream | None = None) -> Any:
@@ -231,6 +258,12 @@ class Shot:
     direction: tuple[float, float, float] | None
     kind: str = "fire"
     detail: str = ""
+    #: What it met, in order (`aim.hit_results`); the last one is where it ended.
+    results: list[dict] = field(default_factory=list)
+    #: Its number, for a rocket or shell whose landing comes later (`MulticastOnImpact`).
+    number: int | None = None
+    #: Its landing: the object struck and the place from that object's origin (`aim.impact`).
+    landing: dict | None = None
 
 
 def _vec(v: Any) -> tuple[float, float, float] | None:
@@ -239,11 +272,12 @@ def _vec(v: Any) -> tuple[float, float, float] | None:
     return None
 
 
-def _matched(sh: Shot, fired) -> bool:
-    """Whether an effects call repeats a shot already placed: same weapon, same direction, within a second."""
-    return bool(sh.direction) and any(
-        abs(f.t - sh.t) < 1.0 and f.direction and max(abs(a - b) for a, b in zip(f.direction, sh.direction)) < 1e-4
-        for f in fired)
+def _matched(sh: Shot, fired) -> Shot | None:
+    """The shot already placed that an effects call repeats: same weapon, same direction, within a second."""
+    if not sh.direction:
+        return None
+    return next((f for f in fired if abs(f.t - sh.t) < 1.0 and f.direction
+                 and max(abs(a - b) for a, b in zip(f.direction, sh.direction)) < 1e-4), None)
 
 
 def shot_of(t: float, actor: int, function: str, params: dict) -> Shot | None:
@@ -256,16 +290,24 @@ def shot_of(t: float, actor: int, function: str, params: dict) -> Shot | None:
       (divided by 10 it is the `OriginZeroBased` of the matching
       `MulticastFireProjectile`), and `ShootDir`;
     - `MulticastPlayDamageEffects` on a vehicle: `ImpactLocationZeroBased`,
-      and the `DamageTypeClass`.
+      and the `DamageTypeClass`;
+    - `MulticastFire`, a bot's: its muzzle and direction in `Bytes` (`aim.bot_shot`).
     """
+    if function == "MulticastFire":
+        raw = params.get("Bytes")
+        shot = aim.bot_shot(bytes.fromhex(raw["bytes"])) if isinstance(raw, dict) and "bytes" in raw else None
+        return Shot(t, actor, function, *shot) if shot else None
     if function in ("MulticastFireProjectile", "MulticastFireProjectileWithId"):
         o, d = _vec(params.get("OriginZeroBased")), _vec(params.get("ShootDir"))
-        return Shot(t, actor, function, o, d) if o else None
+        number = params.get("UniqueProjectileId")
+        return Shot(t, actor, function, o, d, number=number if isinstance(number, int) else None) if o else None
     if function == "MulticastFireMultipleProjectileEffects":
         q = params.get("Origin")
         if isinstance(q, dict) and q.get("scaled") and _vec(q.get("quantized")):
             o = tuple(x / 10.0 for x in q["quantized"])
-            return Shot(t, actor, function, o, _vec(params.get("ShootDir")))
+            met = params.get("HitResultsZeroBased")
+            return Shot(t, actor, function, o, _vec(params.get("ShootDir")),
+                        results=met["hits"] if isinstance(met, dict) and "hits" in met else [])
         return None
     if function == "MulticastPlayDamageEffects":
         o = _vec(params.get("ImpactLocationZeroBased"))
@@ -337,6 +379,10 @@ class Match:
     stream: Stream | None = None
     #: Shots fired, from the weapons' remote calls.
     shots: list[Shot] = field(default_factory=list)
+    #: Landings of numbered shots, from `MulticastOnImpact`: (time, number, `aim.impact`).
+    landings: list[tuple[float, int, dict]] = field(default_factory=list)
+    #: What `aim_rows` counted (`selfCheck.aim`).
+    aim_check: dict[str, Any] = field(default_factory=dict)
     #: The sidecar files `output.write` wrote.
     sidecars: list[str] = field(default_factory=list)
     #: Actors whose movement came through the helicopter movement component.
@@ -351,17 +397,20 @@ class Match:
         i = bisect.bisect_right([c[0] for c in changes], t) - 1
         return changes[i][1] if i >= 0 else None
 
-    def player_name(self, guid: int) -> str:
-        """The name of the player an actor belongs to: itself, its PlayerState, or its Owner's."""
+    def player_name(self, guid: int, t: float = float("inf")) -> str:
+        """
+        The name of the player an actor belongs to at time `t`: itself, its PlayerState, or its Owner's. A soldier's
+        PlayerState turns to nothing when they die: then the last one it had.
+        """
         seen: set[int] = set()
         while guid and guid not in seen:
             seen.add(guid)
             if guid in self.players and self.players[guid].name:
                 return self.players[guid].name
-            ps = self.value_at(guid, "PlayerState", float("inf"))
-            ps = ps.get("guid") if isinstance(ps, dict) else ps
-            if isinstance(ps, int) and ps in self.players:
-                return self.players[ps].name
+            had = [(at, v.get("guid") if isinstance(v, dict) else v) for at, v in self.props.get(guid, {}).get("PlayerState", [])]
+            had = [(at, ps) for at, ps in had if isinstance(ps, int) and ps in self.players]
+            if had:
+                return self.players[next((ps for at, ps in reversed(had) if at <= t), had[0][1])].name
             guid = self.owner.get(guid) or 0
         return ""
 
@@ -444,6 +493,28 @@ class Match:
         a = self.actors.get(guid)
         return class_name(a.path) if a else ""
 
+    def weapon_kind(self, guid: int) -> str:
+        """A weapon's class; a bot's carries only `Weapon` and names the real one in the item it was given."""
+        item = self.props.get(guid, {}).get("SQSoldierInventoryItem_C.EquipableItem")
+        return class_name(item[-1][1]) if item and isinstance(item[-1][1], str) else self.kind(guid)
+
+    def bot_team(self, guid: int) -> Team | None:
+        """
+        The side a bot fights on: the team whose faction its own `BP_SQFactionSetup_...` names, or, where both teams
+        play the same one, the team of the number it carries (`#name241`; the two agree for every bot of a demo).
+        """
+        props = self.props.get(guid, {})
+        if not is_bot(self.kind(guid)):
+            return None
+        for key, changes in props.items():
+            if key.startswith("BP_SQFactionSetup") and isinstance(changes[-1][1], str):
+                leaf = path_leaf(changes[-1][1])
+                same = [t for t in self.teams.values() if t.faction and t.faction == leaf]
+                if len(same) == 1:
+                    return same[0]
+        number = _small(props["#name241"][-1][1]) if "#name241" in props else None
+        return next((t for t in self.teams.values() if number is not None and t.number == number), None)
+
     def type_of(self, guid: int) -> str:
         """What an actor is (`type_of` the function), a helicopter by its class having flown as one in this demo."""
         a = self.actors.get(guid)
@@ -511,7 +582,7 @@ class Match:
         carries the weapon; by its `pawn` where the row names no actor.
         """
         guid = int(row.get("entity", -1))
-        if row.get("event") == "fire":
+        if row.get("event") in ("fire", "impact"):
             guid = self.carrier(guid) if guid > 0 else 0
             kind = self.kind(guid) if guid else ""
             typ = self.type_of(guid) if guid else ""
@@ -573,15 +644,19 @@ class Match:
             who = self._soldier_owner_name(guid) or (f"bot {guid}" if bot else f"soldier {guid}")
             p = next((pl for pl in self.players.values() if pl.name == who), None)
             t0 = track[0].t
-            team = self.team_of(p, t0) if p else None
+            team = self.team_of(p, t0) if p else self.bot_team(guid)
             squad = self.squad_of(p, t0) if p else None
             for s in track:
                 out.append(_row(s, who, team, squad, "position", self.kind(guid), self.kind(guid),
                                 pitch=self._pitch(guid, s.t), health=self.value_at(guid, "Health", s.t), entity=guid,
                                 **self.posture(guid, s.t)))
+        walkers = [r for r in out if r["event"] == "position"]
         out += self.events()
-        out += self.casualties()
-        out += self.shot_rows()
+        dead = self.casualties()
+        out += dead
+        shots = self.shot_rows()
+        out += shots
+        out += self.aim_rows(shots, walkers, dead)
         for r in out:
             self.label(r)
         out.sort(key=lambda r: (r["time"], r["player"]))
@@ -596,7 +671,7 @@ class Match:
         shot twice, `MulticastFireProjectile` and a moment later
         `MulticastFireMultipleProjectileEffects` with the same direction; the
         second is a row only where no first one matches it (some weapons send
-        only the second).
+        only the second). A bot's shot (`MulticastFire`) is the bot's.
         """
         fired: dict[int, list[Shot]] = {}
         for sh in self.shots:
@@ -604,21 +679,108 @@ class Match:
                 fired.setdefault(sh.weapon, []).append(sh)
         out = []
         for sh in self.shots:
-            if sh.kind == "fire" and sh.function.endswith("Effects") and _matched(sh, fired.get(sh.weapon, ())):
+            first = _matched(sh, fired.get(sh.weapon, ())) if sh.kind == "fire" and sh.function.endswith("Effects") else None
+            if first is not None:
+                first.results = first.results or sh.results
                 continue
-            kind = self.kind(sh.weapon)
-            p = self._occupant(sh.weapon, sh.t) if sh.kind == "fire" else None
-            who = self.player_name(sh.weapon) or (p.name if p else "") or kind
+            kind = self.weapon_kind(sh.weapon)
+            bot = self.carrier(sh.weapon) if sh.function == "MulticastFire" else 0
+            p = self._occupant(sh.weapon, sh.t) if sh.kind == "fire" and not bot else None
+            who = self.player_name(sh.weapon, sh.t) or (p.name if p else "") or (f"bot {bot}" if bot else kind)
             p = p or next((pl for pl in self.players.values() if pl.name == who), None)
-            team = self.team_of(p, sh.t) if p else None
+            team = self.team_of(p, sh.t) if p else self.bot_team(bot) if bot else None
             squad = self.squad_of(p, sh.t) if p else None
             yaw = pitch = None
             if sh.direction:
                 dx, dy, dz = sh.direction
                 yaw = math.degrees(math.atan2(dy, dx))
                 pitch = math.degrees(math.asin(max(-1.0, min(1.0, dz))))
-            out.append(_row(Sample(sh.t, *sh.origin, yaw or 0.0, 0.0), who, team, squad, sh.kind, kind, "",
-                            pitch=pitch, entity=sh.weapon, detail=sh.detail or sh.function))
+            row = _row(Sample(sh.t, *sh.origin, yaw or 0.0, 0.0), who, team, squad, sh.kind, kind, "",
+                       pitch=pitch, entity=sh.weapon, detail=sh.detail or sh.function)
+            row["shot"] = sh  # for `aim_rows`, which takes it out
+            out.append(row)
+        return out
+
+    def aim_rows(self, shots: list[dict[str, Any]], walkers: list[dict[str, Any]], dead: list[dict[str, Any]]
+                 ) -> list[dict[str, Any]]:
+        """
+        What became of the shots (`aim.py`): `impact`, where one ended (the shooter's row; the surface and the object as
+        `detail`, `reason` `hit` on a person or an actor that can be damaged, else `ground`); `hit`, a person struck
+        (their row, the shooter as `other`); and `nearmiss`, a person of the other side it narrowly missed.
+        """
+        walked: dict[int, dict[tuple[str, int], list[dict[str, Any]]]] = {}
+        for r in walkers:
+            walked.setdefault(r["entity"], {}).setdefault((r["player"], r["team"]), []).append(r)
+        gone: dict[int, float] = {}
+        for r in dead:
+            if r["event"] in ("death", "wounded"):
+                gone[r["entity"]] = min(gone.get(r["entity"], math.inf), r["time"])
+        persons: dict[int, list[aim.Person]] = {}
+        for guid, stays in walked.items():
+            closed = self.actors[guid].closed if guid in self.actors else None
+            turns = sorted(stays.items(), key=lambda kv: kv[1][0]["time"])
+            for i, ((_, team), rs) in enumerate(turns):
+                rs.sort(key=lambda r: r["time"])
+                until = [closed if closed is not None else math.inf, gone.get(guid, math.inf)]
+                if i + 1 < len(turns):
+                    until.append(turns[i + 1][1][0]["time"])
+                persons.setdefault(guid, []).append(aim.Person(
+                    guid, team if team > 0 else None, is_bot(rs[0]["pawn"]), [r["time"] for r in rs],
+                    [(r["x"], r["y"], r["z"], r["yaw"]) for r in rs], [r["stance"] for r in rs], min(until)))
+        landed = {number: hit for _, number, hit in self.landings}
+        origins = aim.grounds((landed[sh.number]["guid"], landed[sh.number]["from"], sh.origin, sh.direction)
+                              for sh in (r["shot"] for r in shots) if sh.number in landed and sh.direction)
+        out: list[dict[str, Any]] = []
+        fired: list[aim.Fired] = []
+        rows: list[dict[str, Any]] = []
+        for r in shots:
+            sh: Shot = r.pop("shot")
+            if sh.kind != "fire":
+                continue
+            f = aim.Fired(sh.t, r["player"], r["team"] if r["team"] > 0 else None, sh.origin, sh.direction)
+            surface = thing = ""
+            if sh.results:
+                last = sh.results[-1]
+                f.end = tuple(last["at"])
+                surface, thing = last.get("surface", ""), last.get("object", "")
+            elif sh.number in landed:
+                hit = landed[sh.number]
+                surface, thing = hit["surface"], hit["object"]
+                if hit["guid"] in origins:
+                    f.end, f.calc = tuple(float(a + b) for a, b in zip(origins[hit["guid"]], hit["from"])), True
+            struck = aim.struck_by(sh.results, persons, sh.t)
+            f.struck = {g for g, _ in struck}
+            base = {"weapon": r["pawn"], **dict(zip(("fromX", "fromY", "fromZ"), sh.origin))}
+            for g, place in struck:
+                who = persons[g][-1] if len(persons[g]) == 1 else next((p for p in persons[g] if p.index(sh.t) is not None), persons[g][-1])
+                name = next(n for (n, team), rs in walked[g].items() if rs[0]["time"] == who.time[0])
+                side = next((t for t in self.teams.values() if who.team is not None and t.number == who.team), None)
+                out.append({**_row(Sample(sh.t, *place, 0.0, 0.0), name, side, None, "hit", self.kind(g), "", entity=g,
+                                   detail=r["pawn"]), "other": r["player"], **base})
+            if f.end is not None:
+                actor = self.actors.get(landed[sh.number]["guid"]) if sh.number in landed else None
+                on = bool(struck) or thing.startswith("BP_") or actor is not None
+                end = _row(Sample(sh.t, *f.end, r["yaw"], 0.0), r["player"], None, None, "impact", r["pawn"], "",
+                           pitch=r["pitch"], entity=r["entity"], detail=" ".join(x for x in (surface, thing) if x))
+                end.update(team=r["team"], faction=r["faction"], squad=r["squad"], reason="hit" if on else "ground",
+                           weapon=r["pawn"])
+                out.append(end)
+            fired.append(f)
+            rows.append(base | {"other": r["player"]})
+        found, self.aim_check = aim.near_misses(fired, persons)
+        self.aim_check["struck"] = sum(1 for r in out if r["event"] == "hit")
+        of = {id(f): b for f, b in zip(fired, rows)}
+        named = {(g, rs[0]["time"]): (n, rs[0]) for g, stays in walked.items() for (n, _), rs in stays.items()}
+        for f, x in found:
+            p = next(p for p in persons[x.key] if p.index(f.t) is not None)
+            name, first = named[p.guid, p.time[0]]
+            place = aim.back(x.pose[:3])
+            row = _row(Sample(x.time, *place, x.pose.head, 0.0), name, None, None, "nearmiss", first["pawn"], "",
+                       entity=x.key, stance=p.stance[p.index(f.t)] or "")
+            row.update(team=first["team"], faction=first["faction"], squad=first["squad"], **of[id(f)],
+                       **aim.hp.columns(x, f.end is None or f.calc or x.miss.kind == "cover",
+                                        aim.up(f.end) if f.end is not None else None, aim.back))
+            out.append(row)
         return out
 
     def _occupant(self, guid: int, t: float) -> Player | None:
@@ -696,7 +858,7 @@ class Match:
             def add(t: float, event: str, health: Any) -> None:
                 i = max(0, bisect.bisect_right(times, t) - 1)
                 s = track[i]
-                team = self.team_of(p, t) if p else None
+                team = self.team_of(p, t) if p else self.bot_team(guid)
                 squad = self.squad_of(p, t) if p else None
                 out.append(_row(Sample(t, s.x, s.y, s.z, s.yaw, 0.0), who, team, squad, event, kind, kind,
                                 pitch=self._pitch(guid, t), health=health, entity=guid))
@@ -921,6 +1083,7 @@ def parse(buf: bytes, name: str = "replay", keep: bool = True) -> Match:
     props: dict[int, dict[str, list[tuple[float, Any]]]] = {}
     census: dict[str, dict[str, int]] = {}
     shots: list[Shot] = []
+    landings: list[tuple[float, int, dict]] = []
     helis: set[int] = set()
     errors = [0]
 
@@ -1009,6 +1172,9 @@ def parse(buf: bytes, name: str = "replay", keep: bool = True) -> Match:
         shot = shot_of(t, actor.guid, function, params)
         if shot is not None:
             shots.append(shot)
+        elif function == "MulticastOnImpact" and isinstance(params.get("Hit"), dict) and "guid" in params["Hit"] \
+                and isinstance(params.get("ProjectileId"), int):
+            landings.append((t, params["ProjectileId"], params["Hit"]))
 
     s = Stream(replay, buf, wanted=None, on_property=on_property, on_rpc=on_rpc, keep=keeper,
                decode_value=lambda n, b: decode_param(n, b, s))
@@ -1027,4 +1193,4 @@ def parse(buf: bytes, name: str = "replay", keep: bool = True) -> Match:
             target = owner[target]
         owner[pawn] = target
     return Match(name, replay, stats, players, teams, squads, s.actors, tracks, owner, soldier_player, errors[0],
-                 props, census, keeper, s, shots, helis=helis)
+                 props, census, keeper, s, shots, landings, helis=helis)

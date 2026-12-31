@@ -35,7 +35,7 @@ while it moves.
 | `vehicle` | the class of the vehicle, helicopter, emplacement or deployable the row is about (as `pawn` names it); for `fire` the one the weapon is mounted on; empty for a soldier |
 | `type` | what the row is about: `Soldier` (bots too), `Helicopter`, `Boat`, `Vehicle`, `Mortar`, `Static weapon` (an emplacement), `Deployable` (crates, repair stations, sandbags...), `Item`, `Placeable`; for `fire` what carries the weapon (the soldier or the vehicle); empty when unknown. From the folder its class lives in, a helicopter by its own movement |
 | `role` | a soldier's role, from its class (a bot's from the role it was given): `leader`, `medic`, `mg`, `at`, `gl`, `sniper`, `marksman`, `engineer`, `pilot`, `crewman`, `raider`, `rifleman`; empty for a role none of these words names |
-| `detail` | for `fire` the weapon's call that placed the shot, for `hit` the damage type, for `removed` why the channel closed (`Destroyed`, `Dormancy`...) |
+| `detail` | for `fire` the weapon's call that placed the shot, for `hit` the damage type (at a person the weapon), for `impact` what was struck, for `removed` why the channel closed (`Destroyed`, `Dormancy`...) |
 | `entity` | the actor the row is about (its net GUID): the `entity` of the sidecars' rows |
 | `match` | the demo's name |
 
@@ -49,7 +49,9 @@ while it moves.
 | `spawn`, `damaged`, `destroyed`, `removed` | vehicles, deployables, emplacements, crates, helicopters | where they were |
 | `seat` | a player | took a seat |
 | `fire` | the shooter | a shot: where it left, its direction as `yaw`/`pitch`/`dirX..Z` |
-| `hit` | the vehicle | a vehicle hit: where |
+| `impact` | the shooter | where a shot ended; `reason` `hit` on a person or something that can be damaged, else `ground`; the surface and the object as `detail` |
+| `hit` | the vehicle, or the person struck | a hit: where; at a person who fired as `other`, the weapon as `weapon` |
+| `nearmiss` | a person of the other side | a shot narrowly missed them: [Shots, hits and near misses](aim.md) |
 
 How the events are read is in [How a demo is read](how-it-works.md#how-the-events-are-read).
 

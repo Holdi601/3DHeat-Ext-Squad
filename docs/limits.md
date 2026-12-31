@@ -7,8 +7,8 @@ nav_order: 7
 
 ## Not read
 
-- **Who killed whom, and damage to soldiers by hit.** These travel in the hit results of the weapons' and player states' remote calls (`HitResultsZeroBased`, `MulticastOnImpact.Hit`), whose structure is not read; they are kept whole in the entities sidecar. Only the victims' health is decoded.
-- **The bot's team.** A bot's state carries a number that may be its team; not confirmed, not used.
+- **Who killed whom, and how much a hit on a soldier took.** Whom a player's shot struck is read ([Shots, hits and near misses](aim.md)); a kill's credit is not, and the bots' hits are not in the demo. Only the victims' health is decoded.
+- **Where a bot's shot ended.** The demo holds its muzzle and direction, not its end.
 - **Where a soldier looks sideways** beyond the body's yaw.
 
 ## Game updates
