@@ -198,6 +198,16 @@ def test_nobody_is_missed_after_their_death():
     assert rows(m, "nearmiss") == []
 
 
+def test_who_was_revived_is_missed_and_struck_again():
+    # ben went down at 2 s and was on his feet again at 4 s, with the same soldier.
+    ben = {"bWounded": [(2.0, True), (4.0, False)], "Health": [(0.0, 100.0), (2.0, 0.0), (3.9, 25.0)]}
+    down = match([shot((4000.0, 0.0, 60.0), t=3.0)], PLACES, {11: ben})
+    assert rows(down, "nearmiss") == []
+    m = match([shot((4000.0, 0.0, 60.0)), shot((4000.0, 0.0, 60.0), persons=[(11, (2990.0, 200.0, 60.0))], t=6.0)], PLACES, {11: ben})
+    assert "ben" in [r["player"] for r in rows(m, "nearmiss")]
+    assert [r["player"] for r in rows(m, "hit")] == ["ben"]
+
+
 def test_a_shooter_who_died_later_keeps_their_shots():
     gone = {10: {"PlayerState": [(0.0, {"guid": 110}), (8.0, {"guid": 0})]}}
     m = match([shot((4000.0, 0.0, 60.0))], PLACES, gone)

@@ -275,10 +275,12 @@ class Person:
     at: list[tuple[float, float, float, float]]
     stance: list[str]
     until: float
+    #: While they were down (wounded, until revived): from, to.
+    down: list[tuple[float, float]] = field(default_factory=list)
 
     def index(self, t: float) -> int | None:
         i = bisect.bisect_right(self.time, t) - 1
-        return i if i >= 0 and t < self.until else None
+        return i if i >= 0 and t < self.until and not any(a <= t < b for a, b in self.down) else None
 
     def body(self, t: float) -> hp.Body | None:
         i = self.index(t)

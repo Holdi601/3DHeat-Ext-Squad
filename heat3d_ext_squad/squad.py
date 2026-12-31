@@ -712,9 +712,15 @@ class Match:
         for r in walkers:
             walked.setdefault(r["entity"], {}).setdefault((r["player"], r["team"]), []).append(r)
         gone: dict[int, float] = {}
-        for r in dead:
-            if r["event"] in ("death", "wounded"):
-                gone[r["entity"]] = min(gone.get(r["entity"], math.inf), r["time"])
+        down: dict[int, list[tuple[float, float]]] = {}
+        for r in sorted(dead, key=lambda r: r["time"]):
+            spans = down.setdefault(r["entity"], [])
+            if r["event"] == "death":
+                gone.setdefault(r["entity"], r["time"])
+            elif r["event"] == "wounded":
+                spans.append((r["time"], math.inf))
+            elif spans and spans[-1][1] == math.inf:  # revived: the same soldier is up again
+                spans[-1] = (spans[-1][0], r["time"])
         persons: dict[int, list[aim.Person]] = {}
         for guid, stays in walked.items():
             closed = self.actors[guid].closed if guid in self.actors else None
@@ -726,7 +732,8 @@ class Match:
                     until.append(turns[i + 1][1][0]["time"])
                 persons.setdefault(guid, []).append(aim.Person(
                     guid, team if team > 0 else None, is_bot(rs[0]["pawn"]), [r["time"] for r in rs],
-                    [(r["x"], r["y"], r["z"], r["yaw"]) for r in rs], [r["stance"] for r in rs], min(until)))
+                    [(r["x"], r["y"], r["z"], r["yaw"]) for r in rs], [r["stance"] for r in rs], min(until),
+                    down.get(guid, [])))
         landed = {number: hit for _, number, hit in self.landings}
         origins = aim.grounds((landed[sh.number]["guid"], landed[sh.number]["from"], sh.origin, sh.direction)
                               for sh in (r["shot"] for r in shots) if sh.number in landed and sh.direction)
