@@ -1,6 +1,7 @@
 """
 What helped or hindered somebody while they shot: the `influence` rows, the same in every 3DHeat converter (described in
-docs/influences.md). One row is one influence on one unit over one span of time; it stands on that unit's row.
+docs/influences.md). One row is one influence on one unit over one span of time. The rows go into the match's side file
+`<match>.influences.parquet` (`side_table`), never into its main table: there they would count as something that happened.
 
 A converter reads the states out of its recording as changes, `(time, value)` in time order, and gets spans from here:
 `on_off` for a state that is on or off, `words` for one of several, `steps` for a value that rises and falls. Only what the
@@ -15,8 +16,12 @@ import math
 from typing import Any, Iterable, Mapping, NamedTuple, Sequence
 
 EVENT = "influence"
+#: The side file's name in a match's files, and the rows' version in its parquet metadata.
+ROLE = "influences"
+FORMAT_KEY = b"heat3d.influences.version"
+FORMAT = b"4"
 
-#: The columns of an `influence` row beside the usual ones, with their kind: f float, i small int, s text.
+#: The columns of an `influence` row beside the usual ones, with their kind: f float, i int, s text.
 COLUMNS = {"inflId": "s", "inflName": "s", "inflKind": "s", "inflEffect": "i", "inflWhat": "s", "inflFactor": "f",
            "inflAdd": "f", "inflUnit": "s", "inflFrom": "f", "inflTo": "f", "inflLevel": "f", "inflColumn": "s",
            "inflBy": "s", "inflBySlot": "s", "inflOn": "s", "inflSource": "s", "inflSizeSource": "s"}
@@ -113,9 +118,27 @@ def row(what: Influence, span: Span, level: float | None = None, column: str = "
 
 
 def check(rows: Iterable[Mapping[str, Any]], not_recorded: Sequence[str]) -> dict[str, Any]:
-    """`selfCheck.influences`: how many rows of each, and what the game has but this recording does not hold."""
+    """
+    `selfCheck.influences`: how many rows of each, and what the game has but this recording does not hold. The writer of the side
+    file adds its name (`sidecar`), its rows (`count`) and their `format`.
+    """
     counts: dict[str, int] = {}
     for r in rows:
         if r.get("event") == EVENT:
             counts[r["inflId"]] = counts.get(r["inflId"], 0) + 1
     return {"rows": dict(sorted(counts.items())), "notRecorded": [i for i in not_recorded if i not in counts]}
+
+
+def side_table(rows: Sequence[Mapping[str, Any]], keys: Mapping[str, Any]) -> Any:
+    """
+    The side file's Arrow table: `keys` first, the main table's own columns that say when and whose a row is, by name with their
+    Arrow types (`time`, the person's, `entity`, `team` ...), then `event` and the `infl...` columns. None without rows.
+    """
+    import pyarrow as pa
+
+    if not rows:
+        return None
+    kinds = {"s": pa.string(), "i": pa.int32(), "f": pa.float64()}
+    cols = {**keys, "event": pa.string(), **{c: kinds[k] for c, k in COLUMNS.items()}}
+    t = pa.table({c: pa.array([r.get(c) for r in rows], k) for c, k in cols.items()})
+    return t.replace_schema_metadata({FORMAT_KEY: FORMAT})

@@ -51,8 +51,9 @@ while it moves.
 | `fire` | the shooter | a shot: where it left, its direction as `yaw`/`pitch`/`dirX..Z` |
 | `impact` | the shooter | where a shot ended; `reason` `hit` on a person or something that can be damaged, else `ground`; the surface and the object as `detail` |
 | `hit` | the vehicle, or the person struck | a hit: where; at a person who fired as `other`, the weapon as `weapon` |
-| `influence` | a soldier or bot | a state that matters while they shoot, from when to when: [What helped or hindered a shot](influences.md) |
 | `nearmiss` | a person of the other side | a shot narrowly missed them: [Shots, hits and near misses](aim.md) |
+
+What helped or hindered a shot is no event and stands in a file of its own: [What helped or hindered a shot](influences.md).
 
 How the events are read is in [How a demo is read](how-it-works.md#how-the-events-are-read).
 

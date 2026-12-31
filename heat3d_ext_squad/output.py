@@ -46,7 +46,7 @@ HINTS = {
         "dirY": "dirY",
         "dirZ": "dirZ",
         "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity",
-                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS, *influence.COLUMNS],
+                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS],
     },
 }
 
@@ -59,6 +59,10 @@ STRINGS = ("player", "faction", "event", "pawn", "seat", "detail", "match", "veh
 
 #: The sidecars, by the word `docs/converters.md` gives them.
 SIDECARS = ("entities", "packets")
+
+#: What the side file of what helped or hindered a shot has beside its own columns: the table's, so a row's soldier is found.
+INFLUENCE_KEYS = {"time": pa.float64(), "match": pa.string(), "player": pa.string(), "entity": pa.int64(), "team": pa.int16(),
+                  "vehicle": pa.string()}
 
 #: The rows that show where a team spawned: soldiers on foot or seated in a vehicle. A deployable's or vehicle's
 #: own rows (`spawn`, `removed`...) stand where it was placed, and shots and hits where they happened.
@@ -98,14 +102,19 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
     for c in STRINGS:
         arrays.append(pa.array([r[c] for r in rows], type=pa.string()).dictionary_encode())
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string())))
-    # Where the shots went (`aim.py`) and what helped or hindered (`influence.py`): empty on every row it says nothing about.
-    for c, k in {**aim.COLUMNS, **influence.COLUMNS}.items():
+    # Where the shots went (`aim.py`): empty on every row it says nothing about.
+    for c, k in aim.COLUMNS.items():
         of = {"s": pa.string(), "i": pa.int32(), "f": pa.float32()}[k]
         a = pa.array([r.get(c) for r in rows], type=of)
         arrays.append(a.dictionary_encode() if k == "s" else a)
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string()) if k == "s" else of))
     schema = pa.schema(fields, metadata={"heat3d": json.dumps(HINTS)})
     return map_side(pa.Table.from_arrays(arrays, schema=schema))
+
+
+def influences(match: Match) -> pa.Table | None:
+    """The side file of what helped or hindered a shot (`Match.influences`), after `Match.rows`; None where nothing did."""
+    return influence.side_table([{**r, "match": match.name} for r in match.influences], INFLUENCE_KEYS)
 
 
 def map_side(t: pa.Table) -> pa.Table:
@@ -406,7 +415,8 @@ def write(match: Match, folder: str | Path) -> tuple[Path, Path]:
     """
     `<match>.parquet` and `<match>.match.json` in `folder`, and the sidecars
     `<match>.entities.parquet` and `<match>.packets.parquet` where the demo
-    was parsed keeping them (`match.sidecars` lists what was written).
+    was parsed keeping them, and `<match>.influences.parquet` where something
+    helped or hindered a shot (`match.sidecars` lists what was written).
     """
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -433,8 +443,15 @@ def write(match: Match, folder: str | Path) -> tuple[Path, Path]:
                                                                  "rule": RULE})})
             pq.write_table(t, path, compression="zstd", compression_level=9, row_group_size=256_000)
             written.append(path.name)
-    match.sidecars = written
     info = summary(match, rows, written)
+    side = folder / f"{match.name}.{influence.ROLE}.parquet"
+    if (t := influences(match)) is not None:
+        pq.write_table(t, side, compression="zstd")
+        written.append(side.name)
+        info["selfCheck"]["influences"].update(sidecar=side.name, count=t.num_rows, format=influence.FORMAT)
+    else:
+        side.unlink(missing_ok=True)
+    match.sidecars = written
     info["selfCheck"]["mapSide"] = side_check(tab)
     pq.write_table(heat3d_check.stamp(tab, info, "squad"), data, compression="snappy", row_group_size=256_000)
     doc.write_text(json.dumps(info, indent=1, ensure_ascii=False, default=_json),

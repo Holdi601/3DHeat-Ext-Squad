@@ -136,6 +136,7 @@ then `AdminDemoStop`): see [Recording a demo](https://holdi601.github.io/3DHeat-
 | `<demo>.parquet` | the table: positions and events, one row each (below) |
 | `<demo>.match.json` | the match document: map, layer, length, teams, squads, actors, a line per player and bot, the self-check |
 | `<demo>.entities.parquet`, `<demo>.packets.parquet` | the sidecars: everything else the demo holds, kept whole |
+| `<demo>.influences.parquet` | what helped or hindered a shot: stance, bipod, sights, bleeding, a bot's stamina ([docs](docs/influences.md)) |
 
 The 3DHeat viewer opens the table directly (Heatmap tab) and the match
 document in its Match tab. The viewer's file formats, including the

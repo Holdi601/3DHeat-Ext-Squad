@@ -396,6 +396,8 @@ class Match:
     landings: list[tuple[float, int, dict]] = field(default_factory=list)
     #: What `aim_rows` counted (`selfCheck.aim`).
     aim_check: dict[str, Any] = field(default_factory=dict)
+    #: What helped or hindered (`influence_rows`, by `rows`): the side file's rows, none of the table's.
+    influences: list[dict[str, Any]] = field(default_factory=list)
     #: What `influence_rows` counted, and what the demo does not hold (`selfCheck.influences`).
     influence_check: dict[str, Any] = field(default_factory=dict)
     #: The sidecar files `output.write` wrote.
@@ -672,8 +674,8 @@ class Match:
         shots = self.shot_rows()
         out += shots
         out += self.aim_rows(shots, walkers, dead)
-        out += self.influence_rows(walkers, dead)
-        for r in out:
+        self.influences = self.influence_rows(walkers, dead)
+        for r in (*out, *self.influences):
             self.label(r)
         out.sort(key=lambda r: (r["time"], r["player"]))
         return out
@@ -815,7 +817,7 @@ class Match:
 
     def influence_rows(self, walkers: list[dict[str, Any]], dead: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
-        What helped or hindered a soldier while they shot (`influence.py`), a row a span, on their own row where it began.
+        What helped or hindered a soldier while they shot (`influence.py`), a row a span, for the side file.
         What a file does not hold is named in `selfCheck.influences`.
         """
         gone = {r["entity"]: r["time"] for r in reversed(sorted((r for r in dead if r["event"] == "death"), key=lambda r: r["time"]))}
@@ -838,9 +840,9 @@ class Match:
                                                 [self.props[w][influence.WEAPON_BIPOD] for w in carried.get(guid, [])],
                                                 [(t, self.posture(guid, t)["stance"]) for t in turns], until):
                 at = rs[max(0, bisect.bisect_right(times, columns["inflFrom"]) - 1)]
-                out.append({**at, "event": influence.EVENT, "detail": columns["inflName"], "time": columns["inflFrom"], **columns})
+                out.append({**at, "event": influence.EVENT, "time": columns["inflFrom"], **columns})
         self.influence_check = influence.check(out, any(not is_bot(self.kind(g)) for g in stays))
-        return out
+        return sorted(out, key=lambda r: (r["time"], r["player"]))
 
     def _occupant(self, guid: int, t: float) -> Player | None:
         """The player whose seat, at `t`, is on the actor `guid` or on what it is mounted on (a turret, a vehicle)."""

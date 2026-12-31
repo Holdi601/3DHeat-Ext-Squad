@@ -1,7 +1,7 @@
 """
-What helped or hindered a soldier while they shot, as `influence` rows (docs/influences.md): their stance, a bipod, the sights,
-bleeding, and a bot's stamina - every state of that kind a demo holds. The rows' form is every 3DHeat converter's
-(`heat3d_influence.py`).
+What helped or hindered a soldier while they shot, as the rows of a match's side file (docs/influences.md): their stance, a
+bipod, the sights, bleeding, and a bot's stamina - every state of that kind a demo holds. The rows' form is every 3DHeat
+converter's (`heat3d_influence.py`).
 
 Which way a state works is stated only where Squad's makers say so of a player's soldier: the sights line up faster crouched, and
 fastest prone or with the bipod down (Offworld Industries, "Infantry Combat Overhaul"). By how much, no demo says. A bot of the
@@ -16,6 +16,9 @@ from . import heat3d_influence as infl
 
 COLUMNS = infl.COLUMNS
 EVENT = infl.EVENT
+ROLE = infl.ROLE
+FORMAT = infl.FORMAT.decode()
+side_table = infl.side_table
 
 #: A bot's weapon says this of its bipod; a player's soldier `bIsBipodDeployed`.
 WEAPON_BIPOD = "Use Bipod"
