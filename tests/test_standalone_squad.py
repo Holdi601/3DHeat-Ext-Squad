@@ -40,7 +40,7 @@ def test_task_defaults_to_the_servers_demos(tmp_path, monkeypatch):
     task = standalone_spec.SPEC.tasks[0]
     src, out = task.inputs
     assert src.default(tmp_path / "levels") == str(standalone_spec.demo_folder(server))
-    assert Path(out.default(tmp_path / "levels")).parts[-2:] == ("matches", "squad")
+    assert Path(out.default(tmp_path / "levels")).parts[-2:] == ("converted", "squad")
     assert task.argv({"src": "d", "out": "o"}, tmp_path) == ["heat3d-squad-demo", "d", "-o", "o"]
 
 
