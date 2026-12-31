@@ -14,8 +14,9 @@ updated by the app; there is nothing to do.
 
 - Where the shots went: `impact` rows where a player's shot ended (and on what), `hit` rows at the persons it struck,
   with the shooter, and `nearmiss` rows at everybody of the other side a shot narrowly missed: how far, on which side,
-  over, under, short or beside. The bots' shots are read too; the demo does not say where those ended, so their near
-  misses are worked out and marked so (docs/aim.md).
+  over, under, short or beside. The bots' shots are read too; the demo does not say where those ended and holds no walls,
+  so a bot's near miss is worked out, and written only where its way was open: people walked along it, or it wounded
+  that person within the same second (docs/aim.md).
 - Bots have their team and faction, and their shots name the real weapon.
 - A shot keeps its shooter's name and team when the shooter dies later: before, such shots carried the weapon's name.
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,

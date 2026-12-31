@@ -340,6 +340,17 @@ class SquadUnit:
     team: int | None = None
 
 
+#: What hurt somebody, by a word in the game's damage type.
+CAUSES = (("smallarms", "bullet"), ("fall", "fall"), ("fragmentation", "fragments"), ("heat", "explosion"),
+          ("explosive", "explosion"), ("wounded", "bled out or gave up"))
+
+
+def cause_of(damage_type: str) -> str:
+    """The game's damage type in plain words, "" for one not known."""
+    low = damage_type.lower()
+    return next((said for word, said in CAUSES if word in low), "")
+
+
 #: The engine's movement mode of a character falling or jumping (`MOVE_Falling`).
 FALLING = 3
 #: A bot's `Stance`.
@@ -733,7 +744,7 @@ class Match:
                 persons.setdefault(guid, []).append(aim.Person(
                     guid, team if team > 0 else None, is_bot(rs[0]["pawn"]), [r["time"] for r in rs],
                     [(r["x"], r["y"], r["z"], r["yaw"]) for r in rs], [r["stance"] for r in rs], min(until),
-                    down.get(guid, [])))
+                    down.get(guid, []), self._wounds(guid, rs[0]["time"])))
         landed = {number: hit for _, number, hit in self.landings}
         origins = aim.grounds((landed[sh.number]["guid"], landed[sh.number]["from"], sh.origin, sh.direction)
                               for sh in (r["shot"] for r in shots) if sh.number in landed and sh.direction)
@@ -744,7 +755,7 @@ class Match:
             sh: Shot = r.pop("shot")
             if sh.kind != "fire":
                 continue
-            f = aim.Fired(sh.t, r["player"], r["team"] if r["team"] > 0 else None, sh.origin, sh.direction)
+            f = aim.Fired(sh.t, r["player"], r["team"] if r["team"] > 0 else None, sh.origin, sh.direction, blast=bool(sh.number))
             surface = thing = ""
             if sh.results:
                 last = sh.results[-1]
@@ -777,6 +788,11 @@ class Match:
         found, self.aim_check = aim.near_misses(fired, persons)
         self.aim_check["struck"] = sum(1 for r in out if r["event"] == "hit")
         of = {id(f): b for f, b in zip(fired, rows)}
+        fallen = {(r["entity"], r["time"]): r for r in dead if r["event"] in ("wounded", "death")}
+        by = aim.killers(fired, fallen)
+        for key, f in by.items():
+            fallen[key].update(of[id(f)])
+        self.aim_check["killersKnown"] = sum(1 for key in by if fallen[key]["event"] == "death")
         named = {(g, rs[0]["time"]): (n, rs[0]) for g, stays in walked.items() for (n, _), rs in stays.items()}
         for f, x in found:
             p = next(p for p in persons[x.key] if p.index(f.t) is not None)
@@ -787,6 +803,8 @@ class Match:
             row.update(team=first["team"], faction=first["faction"], squad=first["squad"], **of[id(f)],
                        **aim.hp.columns(x, f.end is None or f.calc or x.miss.kind == "cover",
                                         aim.up(f.end) if f.end is not None else None, aim.back))
+            if f.end is None:
+                row["missLevel"] = 0  # what stood in its way is not known
             out.append(row)
         return out
 
@@ -862,6 +880,8 @@ class Match:
             who = self._soldier_owner_name(guid) or (f"bot {guid}" if bot else f"soldier {guid}")
             p = next((pl for pl in self.players.values() if pl.name == who), None)
 
+            hurt = [x for x, _ in props.get("ActualDamage", [])]
+
             def add(t: float, event: str, health: Any) -> None:
                 i = max(0, bisect.bisect_right(times, t) - 1)
                 s = track[i]
@@ -869,6 +889,10 @@ class Match:
                 squad = self.squad_of(p, t) if p else None
                 out.append(_row(Sample(t, s.x, s.y, s.z, s.yaw, 0.0), who, team, squad, event, kind, kind,
                                 pitch=self._pitch(guid, t), health=health, entity=guid))
+                # A player's soldier carries the game's report of its last hit; who dealt it the server leaves out.
+                if event != "revived" and any(abs(x - t) <= 0.05 for x in hurt):
+                    dealt = self._guid_name(self.value_at(guid, "DamageTypeClass", t))
+                    out[-1].update(detail=dealt, reason=cause_of(dealt))
 
             for t, wounded in props.get("bWounded", []):
                 health = self.value_at(guid, "Health", t)
@@ -881,6 +905,21 @@ class Match:
                     add(t, "death", health)
                     break
         return out
+
+    def _wounds(self, guid: int, since: float) -> list[float]:
+        """When a person's health fell by a wound: full health is not sent, so their first value may be one already."""
+        out, before = [], 100.0
+        for t, v in self.props.get(guid, {}).get("Health", []):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                if v < before - 0.5 and t > since + 0.5:
+                    out.append(t)
+                before = v
+        return out
+
+    def _guid_name(self, v: Any) -> str:
+        """The class or asset a property names, "" for none."""
+        path = self.stream.guid_paths.get(v.get("guid"), "") if isinstance(v, dict) and self.stream is not None else ""
+        return path_leaf(path)
 
     def _spans(self, p: Player) -> list[tuple[float, int]]:
         """

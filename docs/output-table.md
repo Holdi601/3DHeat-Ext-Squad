@@ -45,7 +45,7 @@ while it moves.
 |---|---|---|
 | `position` | a soldier or bot on foot | a movement sample |
 | `vehicle` | a soldier in a ground vehicle or helicopter | a sample at the vehicle's position |
-| `wounded`, `revived`, `death` | soldiers and bots | where it happened |
+| `wounded`, `revived`, `death` | soldiers and bots | where it happened; for players by what (`reason`, `detail`); by whom (`other`, `weapon`) only where a recorded shot struck them in that moment |
 | `spawn`, `damaged`, `destroyed`, `removed` | vehicles, deployables, emplacements, crates, helicopters | where they were |
 | `seat` | a player | took a seat |
 | `fire` | the shooter | a shot: where it left, its direction as `yaw`/`pitch`/`dirX..Z` |

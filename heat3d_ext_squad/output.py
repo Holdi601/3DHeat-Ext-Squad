@@ -202,7 +202,8 @@ def summary(match: Match, rows: list[dict[str, Any]] | None = None, sidecars: li
         "events": _count(r["event"] for r in rows),
         "units": "Unreal units (centimetres); Z up",
         "not_read": [
-            "who killed whom (whom a player's shot struck is read; a bot's shots carry no end, and a death names nobody)",
+            "who killed whom, except where a player's shot struck somebody in the moment they fell: the server leaves the "
+            "attacker out of every report of a hit, and a bot's shot carries no end",
             "where a bot's shot ended, and where a rocket or shell struck anything but the ground",
             "where a player looks sideways beyond the body's yaw (the pitch is read)",
             "objects whose class the export tables do not settle (blocks under `block:<name>` in the entities sidecar)",

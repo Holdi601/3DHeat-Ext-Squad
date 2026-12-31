@@ -7,7 +7,8 @@ nav_order: 7
 
 ## Not read
 
-- **Who killed whom, and how much a hit on a soldier took.** Whom a player's shot struck is read ([Shots, hits and near misses](aim.md)); a kill's credit is not, and the bots' hits are not in the demo. Only the victims' health is decoded.
+- **Who killed whom.** The server leaves the attacker out of every report of a hit, so a death names a killer only where a player's shot is recorded as striking in that very moment ([Shots, hits and near misses](aim.md#who-killed-whom)). The bots' hits are not in the demo.
+- **Walls.** The demo holds none; a bot's near miss is written only where people's own paths show its way was open.
 - **Where a bot's shot ended.** The demo holds its muzzle and direction, not its end.
 - **Where a soldier looks sideways** beyond the body's yaw.
 

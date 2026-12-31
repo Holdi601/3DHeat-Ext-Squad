@@ -182,10 +182,65 @@ def test_never_ones_own_side():
 
 
 def test_a_shot_into_the_ground_before_someone_is_short():
-    m = match([shot((2500.0, 0.0, -90.0))], {10: PLACES[10], 11: (3000.0, 0.0, 0.0)})
+    m = match([shot((2850.0, 0.0, -90.0))], {10: PLACES[10], 11: (3000.0, 0.0, 0.0)})
     (miss,) = rows(m, "nearmiss")
-    assert miss["missKind"] == "short" and miss["missDistance"] == pytest.approx(4.75, abs=0.02)
+    assert miss["missKind"] == "short" and miss["missDistance"] == pytest.approx(1.25, abs=0.02)
     assert miss["missPassUp"] < 0
+    # 5 m before them a bullet is no near miss, a rocket (a shot with a number) is.
+    far = shot((2500.0, 0.0, -90.0))
+    assert rows(match([far], {10: PLACES[10], 11: (3000.0, 0.0, 0.0)}), "nearmiss") == []
+    far.number = 77
+    (miss,) = rows(match([far], {10: PLACES[10], 11: (3000.0, 0.0, 0.0)}), "nearmiss")
+    assert miss["missKind"] == "short" and miss["missDistance"] == pytest.approx(4.75, abs=0.02) and miss["missNear"] == pytest.approx(0.475, abs=0.01)
+
+
+def test_a_bullet_further_than_two_metres_is_no_near_miss():
+    m = match([shot((4000.0, 0.0, 60.0))], {10: PLACES[10], 11: (3000.0, 240.0, 0.0)})
+    assert rows(m, "nearmiss") == []
+    m = match([shot((4000.0, 0.0, 60.0))], {10: PLACES[10], 11: (3000.0, 80.0, 0.0)})
+    (miss,) = rows(m, "nearmiss")
+    # 0.5 m is "near"; a recorded end says itself that nothing stood in the way before it.
+    assert miss["missNear"] == pytest.approx(1.0) and "missLevel" not in miss
+
+
+def test_a_burst_is_one_situation():
+    m = match([shot((4000.0, 0.0, 60.0), t=t) for t in (5.0, 5.1, 5.2, 8.0)], {10: PLACES[10], 11: (3000.0, 80.0, 0.0)})
+    assert [r["burst"] for r in rows(m, "nearmiss")] == [1, 1, 1, 2]
+    assert (m.aim_check["nearMisses"], m.aim_check["situations"], m.aim_check["walls"]) == (4, 2, False)
+
+
+def test_a_killer_is_named_only_where_the_strike_is_recorded():
+    dies = {12: {"Health": [(5.1, -300.0)]}}
+    struck = shot((4000.0, 0.0, 60.0), persons=[(12, (1990.0, 0.0, 60.0))])
+    (death,) = rows(match([struck], PLACES, dies), "death")
+    assert (death["player"], death["other"], death["weapon"]) == ("cat", "ann", "BP_Rifle")
+    # Nobody's shot, one that only passed, or a strike a second before: no name.
+    for shots in ([], [shot((4000.0, 0.0, 60.0))], [shot((4000.0, 0.0, 60.0), persons=[(12, (1990.0, 0.0, 60.0))], t=4.0)]):
+        (death,) = rows(match(shots, PLACES, dies), "death")
+        assert "other" not in death
+    # Another shot of unknown end ran through them just then: it may have been that one.
+    a = aim.Fired(5.0, "ann", 1, (0, 0, 0), (1, 0, 0), struck={12})
+    b = aim.Fired(4.9, "bot 9", 1, (0, 0, 0), (1, 0, 0), through=12)
+    assert aim.killers([a], [(12, 5.1)]) == {(12, 5.1): a} and aim.killers([a, b], [(12, 5.1)]) == {}
+    # Two who struck them at once: not said either.
+    c = aim.Fired(5.05, "dan", 1, (0, 0, 0), (1, 0, 0), struck={12})
+    assert aim.killers([a, c], [(12, 5.1)]) == {}
+
+
+def test_what_wounded_a_player():
+    class Paths:
+        guid_paths = {40: "/Game/X/BP_SmallArms_DamageType.BP_SmallArms_DamageType_C", 41: "/Script/Squad.SQWoundedDamageType"}
+
+    ben = {"bWounded": [(2.0, True)], "Health": [(0.0, 100.0), (2.0, 0.0), (4.0, -300.0)],
+           "ActualDamage": [(2.0, 60.0), (4.0, -300.0)], "DamageTypeClass": [(2.0, {"guid": 40}), (4.0, {"guid": 41})]}
+    m = match([], PLACES, {11: ben})
+    m.stream = Paths()
+    got = m.casualties()
+    assert [(r["event"], r["reason"], r["detail"]) for r in got] == [
+        ("wounded", "bullet", "BP_SmallArms_DamageType_C"), ("death", "bled out or gave up", "SQWoundedDamageType")]
+    # No report of that moment: nothing is said, not the last one's cause.
+    m.props[11]["ActualDamage"] = []
+    assert all("reason" not in r for r in m.casualties())
 
 
 def test_a_person_named_by_chance_far_from_the_shot_is_not_struck():
@@ -215,9 +270,9 @@ def test_a_shooter_who_died_later_keeps_their_shots():
     assert (fire["player"], fire["team"]) == ("ann", 1) and rows(m, "nearmiss")
 
 
-def test_a_bots_shot_is_the_bots_and_goes_to_whom_it_pointed_at():
-    # cat stands behind ben and further off the line: nothing says the shot got there.
-    m = match([], {11: PLACES[11], 12: (6000.0, 600.0, 0.0)})
+def bots_match(walk: tuple[float, float] | None = (0.0, 3000.0), props=None) -> Match:
+    """bot 50 of team 1 at the origin with a rifle (31), ben and cat of team 2; dan walked along the x axis, from and to."""
+    m = match([], {11: (3000.0, 100.0, 0.0), 12: (6000.0, 600.0, 0.0)}, props)
     bot = "SQSquidBot"
     m.actors[50] = soldier(50, bot)
     m.actors[31] = Actor(guid=31, channel=31, opened=0.0, location=Vec(0, 0, 0), path="/Game/Blueprints/Items/BP_Rifle.Default__BP_Rifle_C")
@@ -226,16 +281,49 @@ def test_a_bots_shot_is_the_bots_and_goes_to_whom_it_pointed_at():
     m.owner[31] = 50
     m.tracks[50] = [Sample(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)]
     m.props[50] = {"BP_SQFactionSetup_9_X": [(0.0, "/Game/Settings/FactionSetups/ABC/ABC.ABC")]}
-    m.shots = [Shot(5.0, 31, "MulticastFire", (50.0, 0.0, 60.0), (1.0, 0.0, 0.0))]
+    if walk:
+        m.actors[13] = soldier(13)
+        a, b = walk
+        m.tracks[13] = [Sample(t / 5, a + (b - a) * t / 20, 0.0, 0.0, 0.0, 0.0) for t in range(21)]
+    return m
+
+
+ALONG = Shot(5.0, 31, "MulticastFire", (50.0, 0.0, 60.0), (1.0, 0.0, 0.0))
+
+
+def test_a_bots_shot_is_the_bots_and_goes_to_whom_it_pointed_at():
+    # cat stands behind ben and further off the line: nothing says the shot got there.
+    m = bots_match()
+    m.shots = [ALONG]
     (fire,) = rows(m, "fire")
     assert (fire["player"], fire["team"], fire["faction"], fire["pawn"]) == ("bot 50", 1, "ABC", "BP_Gun")
     (miss,) = rows(m, "nearmiss")
     assert (miss["player"], miss["other"], miss["missCalc"], miss["missKind"], miss["missRole"]) == ("ben", "bot 50", 1, "beside", "target")
+    assert miss["missLevel"] == 0  # what stood in its way is not known
     assert rows(m, "impact") == [] and "impactX" not in miss
     # Through somebody: most likely a hit, which the demo does not tell, so no near miss; and at nobody, nothing is said.
-    m.shots = [Shot(5.0, 31, "MulticastFire", (50.0, 200.0, 0.0), (1.0, 0.0, 0.0)),
+    m.shots = [Shot(5.0, 31, "MulticastFire", (50.0, 100.0, 0.0), (1.0, 0.0, 0.0)),
                Shot(6.0, 31, "MulticastFire", (50.0, 0.0, 60.0), (0.0, 1.0, 0.0))]
     assert rows(m, "nearmiss") == [] and (m.aim_check["endUnknown"], m.aim_check["through"], m.aim_check["atNobody"]) == (2, 1, 1)
+
+
+def test_a_bots_near_miss_is_told_only_where_its_way_was_open():
+    # Nobody walked there, or only half of the way: something may have stopped it, so it is counted and not told.
+    for walk in (None, (0.0, 1500.0)):
+        m = bots_match(walk)
+        m.shots = [ALONG]
+        assert rows(m, "nearmiss") == [] and m.aim_check["wayUnknown"] == 1 and m.aim_check["nearMisses"] == 0
+    # A floor further up says nothing about this one.
+    m = bots_match()
+    m.tracks[13] = [Sample(x.t, x.x, x.y, 400.0, 0.0, 0.0) for x in m.tracks[13]]
+    m.shots = [ALONG]
+    assert rows(m, "nearmiss") == [] and m.aim_check["wayUnknown"] == 1
+    # The same bot wounded him half a second later: open then, and closed again three seconds on.
+    m = bots_match(None, {11: {"Health": [(5.6, 40.0)]}})
+    m.shots = [ALONG, Shot(5.5, 31, "MulticastFire", (50.0, 100.0, 0.0), (1.0, 0.0, 0.0)),
+               Shot(8.5, 31, "MulticastFire", (50.0, 0.0, 60.0), (1.0, 0.0, 0.0))]
+    (miss,) = rows(m, "nearmiss")
+    assert (miss["time"], miss["player"], miss["other"]) == (5.0, "ben", "bot 50") and m.aim_check["wayUnknown"] == 1
 
 
 def test_the_table_has_the_columns():

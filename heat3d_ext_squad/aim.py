@@ -21,9 +21,16 @@ What a demo holds, read off Squad v10.3.1 demos and checked there:
   2 degrees of somebody of the other side. So it is not written as the shot's aim.
 
 A shot whose end is not recorded is followed along its direction to the person of the other side it pointed at most
-nearly, and no further: anything may stand in the way behind them. That bots shoot at whom they can see bears this out:
-of the persons such a line runs through within 80 m, one in eight dies within 0.6 s, of those it passes at 1 to 2 m one
-in a hundred.
+nearly, and no further: anything may stand in the way behind them. Something may stand before them as well, and the demo
+holds no walls. How often shows in the bots' health, whose every fall it does hold: where another shot of the same second had
+wounded, so that the way was open, nine in ten lines through the middle of a chest wounded within 0.4 s (51 lines of one match);
+of all such lines, half as many. So about half of the bots' shots end in cover.
+
+Which ones, the people themselves tell: where somebody walked there is no wall. Of the chest lines that ran over walked ground
+all the way (`Walked`), 72 in 100 wounded (95 lines; past 30 m 79), of the others 37 (352 lines; past 30 m 35), in both halves
+of the match alike. So a bot's near miss is written only where its way was open by that measure, or where the same shooter
+wounded the same person within a second; four in five of those ways are open. The others are counted (`wayUnknown`), not told.
+`missLevel` stays 0: no level was asked.
 """
 
 from __future__ import annotations
@@ -52,19 +59,31 @@ STRUCK = 160.0
 FALL = 2.2e-5
 #: The same shots fly level for their first metres.
 LEVEL = 50.0
-#: Near misses: "near" is 1 m from the body's box; written up to 10 m. One shooter's shots at one person with gaps under
-#: 2 s are one situation.
-LIMITS = hp.Limits(near=1.0, far=10.0, landed=10.0, cover=10.0, ground=0.5, burst=2.0)
+#: Near misses: "near" is 0.5 m from the body's box and rows go to 2 m, as in the other games of rifles (CS2, Ready or
+#: Not). One shooter's shots at one person with gaps under 2 s are one situation.
+LIMITS = hp.Limits(near=0.5, far=2.0, landed=2.0, cover=10.0, ground=0.5, burst=2.0)
+#: The same for what bursts (rockets, shells and launched grenades: the shots with a number), as in Arma.
+BLAST = hp.Limits(near=10.0, far=50.0, landed=50.0, cover=10.0, ground=0.5, burst=2.0)
 #: Lines meet the persons they struck within 0.11 m to the side; a running one is known every 0.13 s.
 NEAR_ACCURACY = 0.3
 #: A shot whose end is not recorded: followed this far at most, metres; at a person no further off its line than this,
-#: degrees (or `LIMITS.near`); and on past them by this, metres.
+#: degrees (or `LIMITS.near`); and on past them by this, metres, so that its nearest point is not its end.
 REACH = 200.0
 POINTED = 8.0
-PAST = 5.0
+PAST = 1.0
 #: A person's place is carried between two samples closer than this, seconds; else it holds until the next (a person who
 #: stands still sends nothing).
 STEP = 0.6
+#: Walked ground: cells this wide and high (metres); a line is over it where, every half metre, somebody was in a cell beside
+#: it, at its height or up to two below. The first metre and the last half are the shooter's and the target's own.
+CELL = 0.5
+STOREY = 1.0
+#: A person whose health falls this soon after a line through them was wounded by it; that way is open this long.
+WOUNDED = 0.4
+OPEN = 1.0
+#: A strike and a death this close (seconds) are one; a bot's shot through the same person this long before leaves it open.
+SAME = 0.15
+DOUBT = 0.4
 #: A straight piece of a shot's way, metres; and the most pieces.
 PIECE = 40.0
 PIECES = 200
@@ -80,7 +99,7 @@ BOT = {"stand": hp.Body(0.25, 0.3, -0.9, 0.9), "crouch": hp.Body(0.35, 0.3, -0.9
 
 #: The table's columns this module fills.
 COLUMNS = {"other": "s", "weapon": "s", "reason": "s", "fromX": "f", "fromY": "f", "fromZ": "f",
-           **hp.COLUMNS}
+           **hp.COLUMNS, "missLevel": "f"}
 
 Point = tuple[float, float, float]
 
@@ -262,6 +281,10 @@ class Fired:
     struck: set[int] = field(default_factory=set)
     #: Its end was worked out (`grounds`).
     calc: bool = False
+    #: A rocket, a shell, a launched grenade: near is further.
+    blast: bool = False
+    #: Whom its line runs through where its end is not recorded (`near_misses` finds it).
+    through: Hashable = None
 
 
 @dataclass
@@ -277,6 +300,8 @@ class Person:
     until: float
     #: While they were down (wounded, until revived): from, to.
     down: list[tuple[float, float]] = field(default_factory=list)
+    #: When their health fell.
+    hurt: list[float] = field(default_factory=list)
 
     def index(self, t: float) -> int | None:
         i = bisect.bisect_right(self.time, t) - 1
@@ -344,8 +369,41 @@ def way(f: Fired, reach: float = REACH) -> list[tuple[float, float, float, float
     return out
 
 
-def pointed_at(w: list[tuple[float, float, float, float]], targets: list[tuple[int, hp.Body, Callable]]) -> tuple[int, float, bool] | None:
-    """Whom a shot of no known end pointed at most nearly: their GUID, how far along its way they are, and whether it runs through them."""
+class Walked:
+    """Where anybody was during the match, in cells: ground without walls."""
+
+    def __init__(self, persons: dict[int, list[Person]]):
+        cells: set[tuple[int, int, int]] = set()
+        for p in (p for ps in persons.values() for p in ps):
+            at = np.array([up(q[:3]) for q in p.at], dtype=float).reshape(-1, 3)
+            for i, a in enumerate(at):
+                cells.add(self._cell(a))
+                if i + 1 < len(at) and p.time[i + 1] - p.time[i] < STEP:
+                    n = int(np.linalg.norm(at[i + 1] - a) / (CELL * 0.6)) + 1
+                    cells.update(self._cell(a + (at[i + 1] - a) * k / n) for k in range(1, n))
+        self.wide = {(x + i, y + j, z + k) for x, y, z in cells for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (0, 1, 2)}
+
+    @staticmethod
+    def _cell(a: Sequence[float]) -> tuple[int, int, int]:
+        return math.floor(a[0] / CELL), math.floor(a[1] / CELL), math.floor(a[2] / STOREY)
+
+    def under(self, w: list[tuple[float, float, float, float]], far: float) -> bool:
+        """Whether the way, as far as `far` metres along, runs over walked ground without a gap."""
+        done = 0.0
+        want = 1.0
+        for a, b in zip(w, w[1:]):
+            size = math.dist(a[1:], b[1:])
+            while want < min(done + size, far - 0.5):
+                s = (want - done) / size
+                if self._cell([a[k] + (b[k] - a[k]) * s for k in (1, 2, 3)]) not in self.wide:
+                    return False
+                want += CELL
+            done += size
+        return True
+
+
+def pointed_at(w: list[tuple[float, float, float, float]], targets: list[tuple[int, hp.Body, Callable]]) -> tuple[int, float, float] | None:
+    """Whom a shot of no known end pointed at most nearly: their GUID, how far along its way they are, and its gap to them."""
     best = None
     start = w[0][1:]
     for guid, body, pose in targets:
@@ -358,7 +416,7 @@ def pointed_at(w: list[tuple[float, float, float, float]], targets: list[tuple[i
             along = math.dist(start, [a[k] + (b[k] - a[k]) * s for k in (1, 2, 3)])
             off = math.degrees(math.atan2(gap, along))
             if along > 0.5 and (off <= POINTED or gap <= LIMITS.near) and (best is None or (off, along) < best[:2]):
-                best = (off, along, guid, gap <= 1e-6)
+                best = (off, along, guid, gap)
     return best and (best[2], best[1], best[3])
 
 
@@ -369,8 +427,11 @@ def near_misses(shots: Iterable[Fired], persons: dict[int, list[Person]]) -> tup
     count: Counter = Counter()
     everyone = sorted((p for ps in persons.values() for p in ps), key=lambda p: p.time[0])
     starts = [p.time[0] for p in everyone]
-    reach = LIMITS.far + 3
+    walked = Walked(persons)
+    #: Shots of no known end: each with its way, the others near it, whom it pointed at, how far off and how near.
+    unknown: list[tuple[Fired, list, list, int, float, float]] = []
     for f in shots:
+        lim = BLAST if f.blast else LIMITS
         count["shots"] += 1
         count["ends" if f.end is not None else "endUnknown"] += 1
         w = way(f)
@@ -385,31 +446,65 @@ def near_misses(shots: Iterable[Fired], persons: dict[int, list[Person]]) -> tup
             if p.until <= f.t or p.team is None or p.team == f.team:
                 continue
             i = p.index(f.t)
-            if i is None or _off(a, b, up(p.at[i][:3])) > reach + 2:
+            if i is None or _off(a, b, up(p.at[i][:3])) > max(lim.far, 5.0) + 5:
                 continue
             body = p.body(f.t)
             if body is not None:
                 targets.append((p.guid, body, p.pose))
-        struck, aimed = f.struck, None
         if f.end is None:
             found = pointed_at(w, targets)
             if found is None:
                 count["atNobody"] += 1
                 continue
-            aimed, along, runs_through = found
-            w = way(f, along + PAST)
-            if runs_through:
-                count["through"] += 1  # most likely struck them; the demo does not say
-                struck = struck | {aimed}
-        made += [(f, x) for x in passer.shot(f.shooter, w, targets, f.end is not None, hit=struck, target=aimed)]
+            unknown.append((f, w, targets, *found))
+            if found[2] <= 1e-6:
+                count["through"] += 1  # it struck them, or something before them: the demo does not say
+                f.through = found[0]
+            continue
+        made += [(f, x) for x in passer.shot(f.shooter, w, targets, True, hit=f.struck, limits=lim)]
+    # The ways somebody was wounded along.
+    open_: dict[tuple[Hashable, int], list[float]] = {}
+    for f, _, _, aimed, _, gap in unknown:
+        if gap <= NEAR_ACCURACY and any(-0.05 < t - f.t < WOUNDED for p in persons[aimed] for t in p.hurt):
+            open_.setdefault((f.shooter, aimed), []).append(f.t)
+    for f, w, targets, aimed, along, gap in unknown:
+        if gap > LIMITS.far:
+            continue
+        if not any(abs(t - f.t) <= OPEN for t in open_.get((f.shooter, aimed), ())) and not walked.under(w, along):
+            count["wayUnknown"] += 1
+            continue
+        hit = {aimed} if f.through is not None else ()
+        made += [(f, x) for x in passer.shot(f.shooter, way(f, along + PAST), targets, False, hit=hit, target=aimed)]
     passer.bursts()
     return made, {
         "shots": count["shots"], "ends": count["ends"], "endUnknown": count["endUnknown"], "sideUnknown": count["sideUnknown"],
         "atNobody": count["atNobody"], "through": count["through"],
-        "nearMisses": len(made), "calculated": sum(1 for f, _ in made if f.end is None or f.calc),
+        "wayUnknown": count["wayUnknown"],
+        "nearMisses": len(made), "situations": len({x.burst for _, x in made}), "calculated": sum(1 for f, _ in made if f.end is None or f.calc),
         "nearKinds": dict(sorted(passer.counts.items())), "near": LIMITS.near, "nearLimit": LIMITS.far,
-        "nearAccuracy": NEAR_ACCURACY,
+        "nearAccuracy": NEAR_ACCURACY, "walls": False,
     }
+
+
+def killers(shots: Iterable[Fired], fallen: Iterable[tuple[Hashable, float]]) -> dict[tuple[Hashable, float], Fired]:
+    """
+    Who brought somebody down, where the demo holds it: a shot recorded as striking them within `SAME` of the moment they
+    fell, by one shooter only, and no other shot of unknown end whose line ran through them just then. (person, time) of
+    those fallen, to the shot. Of the 20 persons players' shots struck in one demo, 18 died in that very moment.
+    """
+    struck: dict[Hashable, list[Fired]] = {}
+    other: dict[Hashable, list[Fired]] = {}
+    for f in shots:
+        for g in f.struck:
+            struck.setdefault(g, []).append(f)
+        if f.through is not None:
+            other.setdefault(f.through, []).append(f)
+    out = {}
+    for g, t in fallen:
+        by = [f for f in struck.get(g, ()) if abs(t - f.t) <= SAME]
+        if by and len({f.shooter for f in by}) == 1 and not any(-SAME <= t - f.t <= DOUBT for f in other.get(g, ())):
+            out[g, t] = min(by, key=lambda f: abs(t - f.t))
+    return out
 
 
 def _off(a: Point, b: Point, p: Point) -> float:
