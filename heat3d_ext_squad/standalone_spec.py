@@ -67,7 +67,7 @@ SPEC = Spec(
         "demos", "Convert demos",
         [Input("src", "Folder with .replay demos", "folder", default=_default_demos),
          Input("out", "Where the matches go", "folder",
-               default=lambda levels: str(paths.data_dir() / "matches" / "squad"))],
+               default=lambda levels: str(paths.converted_dir("squad")))],
         lambda v, levels: [TOOL, v["src"], "-o", v["out"]],
         help="each demo becomes a heatmap table and a match document the viewer opens",
     )],
