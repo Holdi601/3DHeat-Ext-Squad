@@ -2,16 +2,23 @@
 
 ## 0.9.0
 
-**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
-Versions before this one close when they try to update themselves, and stay the old version.
+- **See where the shots went.** Where a shot ended, whom it hit and whom it narrowly missed. A bot's near miss is
+  only shown where the way was surely free, so some are missing. Needs 3DHeat 0.3.0 to be shown; convert older
+  matches again to get it.
+- **Bots belong to their team and carry their real weapon.** A shot also keeps its shooter's name when the shooter
+  dies later.
+- **Every conversion tells you whether it is complete.** It looks for missing players, impossible positions, missing
+  kills and a missing end, and says what is not right.
+- **Converted matches show up in the Library by themselves.** A folder you chose yourself stays as it is, and
+  matches converted before stay where they are.
+- **Coming from 0.8.0 or older:** updating inside the old program does not work on Windows. Close it, click the file
+  that ends in `windows-x64.zip` under **Assets** on this page, unpack it into a new folder and start it from there.
+  Your settings stay. You do this only once: after that, updates install themselves. If you use the 3DHeat app, it
+  updates its tools for you.
 
-1. Close the program.
-2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
-3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
+### Details
 
-You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
-updated by the app; there is nothing to do.
-
+- A soldier who was revived is hit and narrowly missed again: his `hit` and `nearmiss` rows go on after he is up.
 - Where the shots went: `impact` rows where a player's shot ended (and on what), `hit` rows at the persons it struck,
   with the shooter, and `nearmiss` rows at everybody of the other side a shot narrowly missed: how far, on which side,
   over, under, short or beside. The bots' shots are read too; the demo does not say where those ended and holds no walls,
