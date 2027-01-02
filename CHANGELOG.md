@@ -2,6 +2,10 @@
 
 ## 0.10.0
 
+- **See where you were hit, by whom and with what.** Every bullet that hit a player has its body part, its damage, the
+  health that was left, the shooter and the weapon. Before, no bot was ever named for a wound. Convert older matches
+  again to get it.
+- **Every death of a bot is there.** One in three was missing: those left with exactly no health.
 - **See what helped or hindered a shot.** Crouched, prone, bipod down, through the sights, bleeding, and how much stamina a
   bot had left: from when to when, for every soldier. A demo does not hold suppression, a player's stamina or recoil. Convert
   older matches again to get it.

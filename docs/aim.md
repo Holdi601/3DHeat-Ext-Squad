@@ -10,7 +10,7 @@ table has, beside `fire`:
 
 - **`impact`**: where a shot ended, on the shooter's row. `reason` is `hit` on a person or something that can be damaged,
   else `ground` (which includes walls); `detail` names the surface and the object.
-- **`hit`** at a person: struck by the shot of `other`, with `weapon`, where it struck.
+- **`hit`** at a person: struck by the shot of `other`, with `weapon`, where it struck and what it did: [Wounds](wounds.md).
 - **`nearmiss`**: a person of the other side whom a shot narrowly missed. The row stands where that person was.
 
 3DHeat draws them as heat on the map and around the person: [Near misses](https://holdi601.github.io/3DHeat/near-misses.html).
@@ -40,7 +40,8 @@ at one person counts once.
 fall of the bullet put in (measured on 270 shots). A rocket's or shell's end counts from the origin of what it struck; for
 the ground that origin follows from three or more launches of the same demo, otherwise the shot has no `impact`.
 
-**A bot's shot** carries its muzzle and direction only. It is followed along its direction to the person of the other side
+**A bot's shot** carries its muzzle and direction only. Where it struck a player, the game's report of that hit tells
+where it ended ([Wounds](wounds.md#whose-shot-it-was)). Every other is followed along its direction to the person of the other side
 it pointed at most nearly (within 8 degrees and 200 m), and no further. Those rows have `missCalc` 1. What to know about them:
 
 - **Walls.** The demo holds no walls, and bots shoot at people behind them: measured by the wounds that follow, about half
@@ -56,7 +57,8 @@ it pointed at most nearly (within 8 degrees and 200 m), and no further. Those ro
 The demo reports each wound of a player: when, how much and by what (`reason` on `wounded` and `death`: `bullet`, `fragments`,
 `explosion`, `fall`, `bled out or gave up`; `detail` is the game's own name for it). Who dealt it the server leaves out.
 
-A `wounded` or `death` row names a shooter (`other`, `weapon`) only where a player's shot is recorded as striking that person in
+A `wounded` or `death` row names a shooter (`other`, `weapon`) where the bullet reported in that moment lies on one recorded
+shot's line ([Wounds](wounds.md#whose-shot-it-was)), or where a player's shot is recorded as striking that person in
 the moment they fell, by one shooter only, and no bot's shot ran through them just then. All others name nobody.
 `selfCheck.aim.killersKnown` counts the deaths with a name.
 
@@ -72,4 +74,5 @@ the moment they fell, by one shooter only, and no bot's shot ran through them ju
 
 `selfCheck.aim` in the match document: `shots`, `ends` (with a recorded or worked-out end), `endUnknown`, `sideUnknown` (the
 shooter's side is not known: no near misses), `atNobody` (a shot without an end that pointed at nobody), `through`, `wayUnknown`,
-`struck` (persons hit), `killersKnown`, `nearMisses`, `situations`, `calculated`, `walls` (whether a map was asked: no), `nearKinds`, and the limits `near`, `nearLimit`, `nearAccuracy`, in metres.
+`struck` (persons hit), `struckBy` (with the shooter), `struckWhere` (with the body part), `reported` (hits the game reported on
+players), `reportedShots` (bullets among them), `reportedShotsKnown` (those whose shot was found), `killersKnown`, `nearMisses`, `situations`, `calculated`, `walls` (whether a map was asked: no), `nearKinds`, and the limits `near`, `nearLimit`, `nearAccuracy`, in metres.

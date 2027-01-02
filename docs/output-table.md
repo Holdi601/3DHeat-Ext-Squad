@@ -16,7 +16,7 @@ while it moves.
 | Column | What it is |
 |---|---|
 | `time` | seconds since the recording started |
-| `x`, `y`, `z` | position in Unreal units (centimetres), Z up |
+| `x`, `y`, `z` | position in Unreal units (centimetres), Z up; a person's is the middle of their body, 90 cm over the ground (60 for a player who crouches, 30 for one who lies; a bot's stays at 90) |
 | `dirX`, `dirY`, `dirZ` | where a soldier looks: the body's yaw and the view's pitch, as a unit vector (a vehicle's: level) |
 | `yaw`, `pitch` | the same in degrees; `pitch` up from the horizon, soldiers only |
 | `health` | the soldier's, bot's or vehicle's health at that moment, where the server sent it (a soldier's falls below 0 while wounded) |
@@ -50,7 +50,8 @@ while it moves.
 | `seat` | a player | took a seat |
 | `fire` | the shooter | a shot: where it left, its direction as `yaw`/`pitch`/`dirX..Z` |
 | `impact` | the shooter | where a shot ended; `reason` `hit` on a person or something that can be damaged, else `ground`; the surface and the object as `detail` |
-| `hit` | the vehicle, or the person struck | a hit: where; at a person who fired as `other`, the weapon as `weapon` |
+| `hit` | the vehicle, or the person struck | a hit: where; at a person with what it did, and who fired: [Wounds](wounds.md) |
+| `explosion` | nobody | the middle of a blast that hurt a player, with its reach: [Wounds](wounds.md#blasts) |
 | `nearmiss` | a person of the other side | a shot narrowly missed them: [Shots, hits and near misses](aim.md) |
 
 What helped or hindered a shot is no event and stands in a file of its own: [What helped or hindered a shot](influences.md).

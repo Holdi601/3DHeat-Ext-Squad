@@ -42,9 +42,9 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
-from . import aim, influence
+from . import aim, hurt, influence
 from .bits import BitReader, ReadError
 from .container import ReplayFile, read
 from .movement import helicopter_movement, rep_movement
@@ -75,6 +75,8 @@ OBJECT_WORDS = ("Class", "State", "Seat", "Pawn", "Actor", "Instigator", "Causer
 FLOAT_WORDS = ("Health", "Time", "Rate", "Multiplier", "Duration", "Seconds", "Thrust", "Scale", "Distance",
                "Speed", "Interval", "Radius", "Damage", "Percent", "Progress", "Ratio", "Stamina", "Input")
 
+#: What the demo's first frames send was so before it began, seconds.
+BEGINS = 1.0
 #: A soldier's health is gone below this: dead, not wounded (a soldier who gives up or bleeds out is set to -300).
 DEAD_BELOW = -100.0
 
@@ -106,6 +108,12 @@ def decode(name: str, b: BitReader) -> Any:
         except ReadError:
             pass
         b.pos = start
+    if n == 32 and not b.value >> b.pos & 0xFFFFFFFF:
+        # 32 zero bits would read as an empty string: a number's zero (the health of somebody just killed).
+        if name.endswith("ID"):
+            return b.i32()
+        if any(w in name for w in FLOAT_WORDS):
+            return b.f32()
     if n >= 32:
         try:
             v = b.fstring()
@@ -132,7 +140,7 @@ def decode(name: str, b: BitReader) -> Any:
         except ReadError:
             pass
         b.pos = start
-    floaty = any(w in name for w in FLOAT_WORDS)
+    floaty = any(w in name for w in FLOAT_WORDS) and not name.endswith("ID")
     if n == 8:
         return b.u8()
     if n == 16:
@@ -758,6 +766,7 @@ class Match:
         out: list[dict[str, Any]] = []
         fired: list[aim.Fired] = []
         rows: list[dict[str, Any]] = []
+        met: list[tuple[dict[str, Any], Shot, aim.Fired, str, str, list[tuple[int, aim.Point]]]] = []
         for r in shots:
             sh: Shot = r.pop("shot")
             if sh.kind != "fire":
@@ -775,26 +784,40 @@ class Match:
                     f.end, f.calc = tuple(float(a + b) for a, b in zip(origins[hit["guid"]], hit["from"])), True
             struck = aim.struck_by(sh.results, persons, sh.t)
             f.struck = {g for g, _ in struck}
-            base = {"weapon": r["pawn"], **dict(zip(("fromX", "fromY", "fromZ"), sh.origin))}
-            for g, place in struck:
-                who = persons[g][-1] if len(persons[g]) == 1 else next((p for p in persons[g] if p.index(sh.t) is not None), persons[g][-1])
-                name = next(n for (n, team), rs in walked[g].items() if rs[0]["time"] == who.time[0])
-                side = next((t for t in self.teams.values() if who.team is not None and t.number == who.team), None)
-                out.append({**_row(Sample(sh.t, *place, 0.0, 0.0), name, side, None, "hit", self.kind(g), "", entity=g,
-                                   detail=r["pawn"]), "other": r["player"], **base})
+            met.append((r, sh, f, surface, thing, struck))
+            fired.append(f)
+            rows.append({"weapon": r["pawn"], **dict(zip(("fromX", "fromY", "fromZ"), sh.origin)), "other": r["player"]})
+        of = {id(f): b for f, b in zip(fired, rows)}
+        strikes = self._strikes([(f, sh, struck) for _, sh, f, _, _, struck in met], walked)
+        for s in strikes:
+            stays = persons[s.guid]
+            # Whose body it was then: on their feet, or lying there wounded.
+            who = next((p for p in reversed(stays) if p.time[0] <= s.t), stays[0])
+            name = next(n for (n, _), rs in walked[s.guid].items() if rs[0]["time"] == who.time[0])
+            side = next((t for t in self.teams.values() if who.team is not None and t.number == who.team), None)
+            out.append(self._hit_row(s, name, side, of[id(s.shot)] if s.shot is not None else {}))
+        blasts = {(s.report.t, s.report.middle): s.report for s in strikes if s.report is not None and s.report.middle is not None}
+        for b in blasts.values():
+            row = _row(Sample(b.t, *b.middle, 0.0, 0.0), "", None, None, "explosion", b.dealt, "", detail=b.dealt)  # type: ignore[misc]
+            out.append({**row, "reason": cause_of(b.dealt), "blastInner": b.inner, "blastOuter": b.outer})
+        for r, sh, f, surface, thing, struck in met:
             if f.end is not None:
                 actor = self.actors.get(landed[sh.number]["guid"]) if sh.number in landed else None
-                on = bool(struck) or thing.startswith("BP_") or actor is not None
+                on = bool(f.struck) or thing.startswith("BP_") or actor is not None
                 end = _row(Sample(sh.t, *f.end, r["yaw"], 0.0), r["player"], None, None, "impact", r["pawn"], "",
                            pitch=r["pitch"], entity=r["entity"], detail=" ".join(x for x in (surface, thing) if x))
                 end.update(team=r["team"], faction=r["faction"], squad=r["squad"], reason="hit" if on else "ground",
                            weapon=r["pawn"])
                 out.append(end)
-            fired.append(f)
-            rows.append(base | {"other": r["player"]})
         found, self.aim_check = aim.near_misses(fired, persons)
-        self.aim_check["struck"] = sum(1 for r in out if r["event"] == "hit")
-        of = {id(f): b for f, b in zip(fired, rows)}
+        hits = [r for r in out if r["event"] == "hit"]
+        self.aim_check["struck"] = len(hits)
+        self.aim_check["struckBy"] = sum(1 for r in hits if r.get("other"))
+        self.aim_check["struckWhere"] = sum(1 for r in hits if r.get("hitBone"))
+        reported = [s for s in strikes if s.report is not None]
+        self.aim_check["reported"] = len(reported)
+        self.aim_check["reportedShots"] = sum(1 for s in reported if s.at is not None and s.report.dealt and cause_of(s.report.dealt) == "bullet")
+        self.aim_check["reportedShotsKnown"] = sum(1 for s in reported if s.shot is not None)
         fallen = {(r["entity"], r["time"]): r for r in dead if r["event"] in ("wounded", "death")}
         by = aim.killers(fired, fallen)
         for key, f in by.items():
@@ -843,6 +866,85 @@ class Match:
                 out.append({**at, "event": influence.EVENT, "time": columns["inflFrom"], **columns})
         self.influence_check = influence.check(out, any(not is_bot(self.kind(g)) for g in stays))
         return sorted(out, key=lambda r: (r["time"], r["player"]))
+
+    def _strikes(self, met: list[tuple[aim.Fired, Shot, list[tuple[int, aim.Point]]]], walked: Iterable[int]) -> list[hurt.Strike]:
+        """
+        Every hit on a person (`hurt.py`): those a player's shot is recorded as making, those the game reported on a
+        player's soldier - with the shot each was, which learns here where it ended - and a bot's other lost health.
+        """
+        out: list[hurt.Strike] = []
+        per: dict[int, list[hurt.Strike]] = {}
+        for f, sh, struck in met:
+            for g, place in struck:
+                bone = next((h["bones"][g] for h in sh.results if tuple(h["at"]) == place and g in h.get("bones", ())), "")
+                per.setdefault(g, []).append(hurt.Strike(g, f.t, place, hurt.unit(f.way) if f.way else None, bone, f))
+        shots = sorted((f for f, _, _ in met), key=lambda f: f.t)
+        times = [f.t for f in shots]
+        for g in walked:
+            props = self.props.get(g, {})
+            strikes = per.get(g, [])
+            health = props.get("Health", [])
+            if is_bot(self.kind(g)):
+                for t, before, after in hurt.lost(strikes, hurt.falls(health, self.actors[g].opened)):
+                    strikes.append(hurt.Strike(g, t, before=before, after=after, damage=before - max(after, 0.0)))
+                out += strikes
+                continue
+            for r in hurt.reports(g, props, lambda p, t, g=g: self.value_at(g, p, t), self._guid_name):
+                f = hurt.whose(r, shots[bisect.bisect_left(times, r.t - 5.0) : bisect.bisect_right(times, r.t + 1.0)])
+                s = next((s for s in strikes if f is not None and s.shot is f and s.report is None), None)
+                if s is None:
+                    s = hurt.Strike(g, r.t, shot=f)
+                    strikes.append(s)
+                s.t, s.report, s.damage = r.t, r, r.damage
+                s.at, s.way, s.bone = r.at or s.at, r.way or s.way, r.bone or s.bone
+                left = [(t, v) for t, v in health if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                i = bisect.bisect_right([t for t, _ in left], r.t) - 1
+                if i >= 0 and left[i][0] == r.t:
+                    s.after, s.before = float(left[i][1]), float(left[i - 1][1]) if i else 100.0
+                if f is not None:
+                    f.struck.add(g)
+                    f.reported.append((g, r.t))
+                    if f.end is None:
+                        f.end = r.at
+            out += strikes
+        return sorted(out, key=lambda s: s.t)
+
+    def _hit_row(self, s: hurt.Strike, name: str, side: Team | None, by: dict[str, Any]) -> dict[str, Any]:
+        """A hit's row: the person struck, where they were struck or else stood, and all that is known of it."""
+        at = self._stood(s.guid, s.t)
+        place = s.at or (at[:3] if at else (0.0, 0.0, 0.0))
+        r = s.report
+        row = _row(Sample(s.t, *place, at[3] if at else 0.0, 0.0), name, side, None, "hit", self.kind(s.guid), "",
+                   health=s.after, entity=s.guid, detail=by.get("weapon") or (r.dealt if r else ""))
+        row.update(by)
+        why = cause_of(r.dealt) if r else "bullet" if s.shot is not None and not s.shot.blast else ""
+        row["reason"], row["damageKind"] = why, hurt.KINDS.get(why, "")
+        if r is not None and r.own and "other" not in row:
+            row["other"] = name
+        row.update(damage=s.damage, healthBefore=s.before, hitBone=s.bone)
+        way = s.way
+        if way is None and r is not None and r.middle is not None and at:
+            way = hurt.unit([a - b for a, b in zip(at[:3], r.middle)])
+        stance = self.posture(s.guid, s.t - 0.05)["stance"]
+        boxes = aim.BOT if is_bot(self.kind(s.guid)) else aim.PLAYER
+        fell = why == "fall"  # the place a fall is reported at is the ground's
+        row.update(hurt.in_body(None if fell else s.at, None if fell else way, at, boxes.get(stance, boxes["stand"]).bottom))
+        if s.shot is not None:
+            row["Distance"] = math.dist(place, s.shot.start) / 100
+        return row
+
+    def _stood(self, guid: int, t: float) -> tuple[float, float, float, float] | None:
+        """Where somebody was at `t`, between their samples: x, y, z (cm) and yaw."""
+        track = self.tracks.get(guid)
+        if not track:
+            return None
+        i = max(0, bisect.bisect_right(track, t, key=lambda s: s.t) - 1)
+        a = track[i]
+        if i + 1 < len(track) and 0 < track[i + 1].t - a.t < aim.STEP and t > a.t:
+            b = track[i + 1]
+            k = (t - a.t) / (b.t - a.t)
+            return a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k, a.yaw
+        return a.x, a.y, a.z, a.yaw
 
     def _occupant(self, guid: int, t: float) -> Player | None:
         """The player whose seat, at `t`, is on the actor `guid` or on what it is mounted on (a turret, a vehicle)."""
@@ -901,7 +1003,8 @@ class Match:
         from its `Health` and `bWounded`: wounded when `bWounded` turns on;
         revived when it turns off with health above 0; dead when the health
         falls below DEAD_BELOW (a player who gives up or bleeds out is set to
-        -300), or - a bot, which is never wounded - to 0 or below.
+        -300), or - a bot, which is never wounded - to 0 or below. A bot lying there dead when the recording begins died
+        before it: no row.
         """
         out: list[dict[str, Any]] = []
         for guid, props in self.props.items():
@@ -936,9 +1039,10 @@ class Match:
                     add(t, "wounded", health)
                 elif isinstance(health, (int, float)) and health > 0:
                     add(t, "revived", health)
-            for t, health in props.get("Health", []):
+            for i, (t, health) in enumerate(props.get("Health", [])):
                 if isinstance(health, (int, float)) and (health < DEAD_BELOW or (bot and health <= 0)):
-                    add(t, "death", health)
+                    if not (bot and i == 0 and t <= BEGINS):
+                        add(t, "death", health)
                     break
         return out
 

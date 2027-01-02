@@ -137,7 +137,8 @@ def elements(b: BitReader) -> list[dict[int, BitReader]] | None:
 def hit_results(b: BitReader, name: Callable[[int], str], person: Callable[[int], bool]) -> list[dict[str, Any]] | None:
     """
     `HitResultsZeroBased`: what a shot met, in order - `at` (cm), whether it `stops` there, the `surface` and `object`
-    met, and `persons`: the GUIDs an element on a person may mean. None where it does not read.
+    met, and `persons`: the GUIDs an element on a person may mean, `bones` the bone struck by GUID. None where it does
+    not read.
     """
     out = []
     for fields in elements(b) or ():
@@ -166,9 +167,11 @@ def hit_results(b: BitReader, name: Callable[[int], str], person: Callable[[int]
                 hit["surface"], hit["object"] = surface, thing
         except ReadError:
             pass
-        who = _persons(e, after, name, person)
+        who, bones = _persons(e, after, name, person)
         if who:
             hit["persons"] = who
+        if bones:
+            hit["bones"] = bones
         if not _place(hit["at"]):
             return None
         out.append(hit)
@@ -179,18 +182,28 @@ def _place(at: Sequence[float]) -> bool:
     return all(math.isfinite(v) and abs(v) < WORLD for v in at)
 
 
-def _persons(e: BitReader, start: int, name: Callable[[int], str], person: Callable[[int], bool]) -> list[int]:
-    """Every person's GUID in the bits that a person's mesh follows, the last first."""
+def _persons(e: BitReader, start: int, name: Callable[[int], str], person: Callable[[int], bool]
+             ) -> tuple[list[int], dict[int, str]]:
+    """
+    Every person's GUID in the bits that a person's mesh follows, the last first; and the bone behind the mesh, where
+    its name ends the element as it should.
+    """
     out: list[int] = []
+    bones: dict[int, str] = {}
     for at in range(start, e.end - 15):
         e.pos = at
         try:
             g = e.packed()
-            if g and person(g) and name(e.packed()) == PERSON_MESH and g not in out:
+            if not (g and person(g) and name(e.packed()) == PERSON_MESH):
+                continue
+            if g not in out:
                 out.append(g)
+            bone = e.fname()
+            if not e.left() and bone and not bone.startswith("#"):
+                bones[g] = bone
         except ReadError:
             continue
-    return out[::-1]
+    return out[::-1], bones
 
 
 def byte_array(b: BitReader) -> bytes | None:
@@ -285,6 +298,8 @@ class Fired:
     blast: bool = False
     #: Whom its line runs through where its end is not recorded (`near_misses` finds it).
     through: Hashable = None
+    #: When the game reported it as hitting somebody (`hurt.whose`): (who, when).
+    reported: list[tuple[Hashable, float]] = field(default_factory=list)
 
 
 @dataclass
@@ -490,7 +505,8 @@ def killers(shots: Iterable[Fired], fallen: Iterable[tuple[Hashable, float]]) ->
     """
     Who brought somebody down, where the demo holds it: a shot recorded as striking them within `SAME` of the moment they
     fell, by one shooter only, and no other shot of unknown end whose line ran through them just then. (person, time) of
-    those fallen, to the shot. Of the 20 persons players' shots struck in one demo, 18 died in that very moment.
+    those fallen, to the shot. Of the 20 persons players' shots struck in one demo, 18 died in that very moment. The
+    shot the game's own report of that moment belongs to (`reported`) goes before all of this.
     """
     struck: dict[Hashable, list[Fired]] = {}
     other: dict[Hashable, list[Fired]] = {}
@@ -499,8 +515,12 @@ def killers(shots: Iterable[Fired], fallen: Iterable[tuple[Hashable, float]]) ->
             struck.setdefault(g, []).append(f)
         if f.through is not None:
             other.setdefault(f.through, []).append(f)
+    told = {(g, t): f for f in shots for g, t in f.reported}
     out = {}
     for g, t in fallen:
+        if (g, t) in told:
+            out[g, t] = told[g, t]
+            continue
         by = [f for f in struck.get(g, ()) if abs(t - f.t) <= SAME]
         if by and len({f.shooter for f in by}) == 1 and not any(-SAME <= t - f.t <= DOUBT for f in other.get(g, ())):
             out[g, t] = min(by, key=lambda f: abs(t - f.t))

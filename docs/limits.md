@@ -7,9 +7,9 @@ nav_order: 7
 
 ## Not read
 
-- **Who killed whom.** The server leaves the attacker out of every report of a hit, so a death names a killer only where a player's shot is recorded as striking in that very moment ([Shots, hits and near misses](aim.md#who-killed-whom)). The bots' hits are not in the demo.
+- **Who killed whom.** The server leaves the attacker out of every report of a hit. A bullet that hit a player is found again among the recorded shots ([Wounds](wounds.md#whose-shot-it-was)); a bot's death names a killer only where a player's shot is recorded as striking in that very moment ([Shots, hits and near misses](aim.md#who-killed-whom)). Which bot hit another bot is not in the demo, nor who threw a grenade or fired a rocket, unless it was the person hurt.
 - **Walls.** The demo holds none; a bot's near miss is written only where people's own paths show its way was open.
-- **Where a bot's shot ended.** The demo holds its muzzle and direction, not its end.
+- **Where a bot's shot ended.** The demo holds its muzzle and direction, and its end only where it hit a player.
 - **Where a soldier looks sideways** beyond the body's yaw.
 
 ## Game updates

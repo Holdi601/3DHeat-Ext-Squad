@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, aim, heat3d_check, influence, mapside
+from . import __version__, aim, heat3d_check, hurt, influence, mapside
 from .keep import RULE
 from .squad import IDS, Match, class_name, is_soldier
 
@@ -32,6 +32,8 @@ HINTS = {
     "axes": {"up": "z", "flipX": False, "flipY": False, "flipZ": False, "scale": 1},
     # A soldier is about 80 cm across.
     "entity": {"size": 80},
+    # A person's place is the middle of their body, 90 cm over the ground (less for a player who crouches or lies).
+    "people": {"origin": "centre", "halfHeight": 90},
     "columns": {
         "x": "x",
         "y": "y",
@@ -46,7 +48,7 @@ HINTS = {
         "dirY": "dirY",
         "dirZ": "dirZ",
         "extra": ["event", "faction", "squad", "pawn", "seat", "speed", "yaw", "pitch", "health", "detail", "entity",
-                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS],
+                  "mapSide", "mapSideFrom", "vehicle", "type", "role", "stance", "airborne", "aiming", *aim.COLUMNS, *hurt.COLUMNS],
     },
 }
 
@@ -103,7 +105,7 @@ def table(match: Match, rows: list[dict[str, Any]] | None = None) -> pa.Table:
         arrays.append(pa.array([r[c] for r in rows], type=pa.string()).dictionary_encode())
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string())))
     # Where the shots went (`aim.py`): empty on every row it says nothing about.
-    for c, k in aim.COLUMNS.items():
+    for c, k in {**aim.COLUMNS, **hurt.COLUMNS}.items():
         of = {"s": pa.string(), "i": pa.int32(), "f": pa.float32()}[k]
         a = pa.array([r.get(c) for r in rows], type=of)
         arrays.append(a.dictionary_encode() if k == "s" else a)

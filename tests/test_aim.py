@@ -8,7 +8,7 @@ import pytest
 
 from heat3d_ext_squad import aim, output
 from heat3d_ext_squad.bits import BitReader
-from heat3d_ext_squad.squad import Match, Player, Sample, Shot, Team, decode_param, shot_of
+from heat3d_ext_squad.squad import Match, Player, Sample, Shot, Team, decode, decode_param, shot_of
 from heat3d_ext_squad.stream import Actor, Stats, Vec
 
 from writer import BitWriter, packed
@@ -241,6 +241,20 @@ def test_what_wounded_a_player():
     # No report of that moment: nothing is said, not the last one's cause.
     m.props[11]["ActualDamage"] = []
     assert all("reason" not in r for r in m.casualties())
+
+
+def test_a_bot_killed_outright_is_dead_and_one_that_lay_there_is_not():
+    # Health of exactly 0 is 32 zero bits, which read as an empty string as well: a third of a demo's bots die so.
+    zero = lambda: BitReader(0, 32)
+    assert decode("Health", zero()) == 0.0 and isinstance(decode("Health", zero()), float)
+    assert decode("DamageEventClassID", zero()) == 0 and decode("DamageEventClassID", BitReader(2, 32)) == 2
+    assert decode("SquadName", zero()) == ""
+    m = bots_match()
+    m.tracks[50] = [Sample(t, 0.0, 0.0, 0.0, 0.0, 0.0) for t in range(9)]
+    m.props[50]["Health"] = [(5.0, 0.0)]
+    assert [(r["event"], r["time"], r["health"]) for r in m.casualties()] == [("death", 5.0, 0.0)]
+    m.props[50]["Health"] = [(0.02, 0.0)]
+    assert m.casualties() == []
 
 
 def test_a_person_named_by_chance_far_from_the_shot_is_not_struck():
